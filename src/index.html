@@ -185,13 +185,22 @@
     })();
     </script>
 
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-K509H4V1KF"></script>
+    <!-- Google tag (gtag.js) — brand-aware: BinTrove vs Theatre4u/ArtsTracker -->
     <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-K509H4V1KF');
+      (function(){
+        var bo = null; try { bo = sessionStorage.getItem('t4u_brand_override'); } catch(e){}
+        var isBintrove = bo ? (bo === 'bintrove') : (location.hostname.indexOf('bintrove.com') !== -1);
+        var GA_ID = isBintrove ? 'G-JN6PRW5MB0' : 'G-K509H4V1KF';
+        window.GA_MEASUREMENT_ID = GA_ID;
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function(){ dataLayer.push(arguments); };
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_ID;
+        document.head.appendChild(s);
+        gtag('js', new Date());
+        gtag('config', GA_ID);
+      })();
     </script>
 
     <script type="module" src="/main.jsx"></script>

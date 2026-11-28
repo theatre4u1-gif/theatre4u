@@ -372,6 +372,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
+          try { if(window.gtag) gtag('event','sign_up',{ method:'account', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
         }
         const { count: facCount } = await SB.from("district_members")
@@ -416,6 +417,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 method:"POST", headers:{"Content-Type":"application/json"},
                 body:JSON.stringify({org_id:orgData.id, org_email:orgData.email, is_team_member:false}),
               }).catch(()=>{});
+              try { if(window.gtag) gtag('event','sign_up',{ method:'google', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
             }
           }catch(_){}
         }
