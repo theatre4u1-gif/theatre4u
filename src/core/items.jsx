@@ -294,6 +294,17 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
 
   return(
     <div className="fg2">
+      {IS_BINTROVE && !item && userId && scanEnabled && !scanInfo && (
+        <div className="fg fu" style={{background:"linear-gradient(135deg,#0F6E6B,#0A5450)",borderRadius:14,padding:"18px 16px",textAlign:"center",color:"#fff",marginBottom:6}}>
+          <div style={{fontSize:15.5,fontWeight:800,marginBottom:4}}>Add your first item the easy way</div>
+          <div style={{fontSize:12.5,opacity:.9,marginBottom:12,lineHeight:1.4}}>Snap a photo and we'll fill in the name, category, and details for you.</div>
+          <button type="button" disabled={scanning||upl} onClick={()=>scanRef.current&&scanRef.current.click()}
+            style={{background:"#D3A13C",color:"#163230",border:"none",padding:"13px 24px",borderRadius:11,fontSize:16,fontWeight:800,cursor:(scanning||upl)?"default":"pointer",opacity:(scanning||upl)?.6:1}}>
+            {scanning?"Scanning…":"📸 Snap a photo"}
+          </button>
+          <div style={{fontSize:11,opacity:.8,marginTop:10}}>…or just fill it in below.</div>
+        </div>
+      )}
       {scanInfo && (
         <div className="fg fu" style={{background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:8,padding:"10px 12px",fontSize:12.5,color:"#0A5450"}}>
           <b>Filled in from your photo</b> ({scanInfo.confidence} confidence). Check everything and edit before saving — the value is an estimate.

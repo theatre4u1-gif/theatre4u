@@ -7,7 +7,8 @@ import { itemCat } from "./inventory.js";
 
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7", MUT = "#5d706d";
 
-export function BinTroveHome({ items = [], org, goInventory }) {
+export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
+  const add = openAdd || goInventory;
   const [bins, setBins] = useState(null);
   const orgId = org?.id;
   const firstName = (org?.director_name || "").trim().split(" ")[0] || "";
@@ -59,8 +60,8 @@ export function BinTroveHome({ items = [], org, goInventory }) {
 
       {/* Quick actions */}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 22 }}>
-        {action("Add a bin", "➕", () => goInventory && goInventory())}
-        {action("Add an item", "🏷️", () => goInventory && goInventory())}
+        {action("Add an item", "📸", () => add && add())}
+        {action("Add a bin", "➕", () => add && add())}
         {action("Browse my bins", "🔎", () => goInventory && goInventory())}
       </div>
 
@@ -71,7 +72,7 @@ export function BinTroveHome({ items = [], org, goInventory }) {
           <div style={{ color: MUT, fontSize: 15, lineHeight: 1.5 }}>
             Nothing here yet. Create your first bin, snap a photo of what's inside, and stick on a QR label — then you'll be able to find anything in seconds.
             <div style={{ marginTop: 12 }}>
-              <button onClick={() => goInventory && goInventory()} style={{ background: TEAL, color: "#fff", border: "none", padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>Add your first bin →</button>
+              <button onClick={() => add && add()} style={{ background: TEAL, color: "#fff", border: "none", padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>📸 Add your first item →</button>
             </div>
           </div>
         ) : (
