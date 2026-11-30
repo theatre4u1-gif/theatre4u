@@ -216,6 +216,15 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     return()=>subscription.unsubscribe();
   },[]);
 
+  // First-run activation: once a brand-new BinTrove account finishes loading, jump straight
+  // to the inventory page with the Add-Item dialog open, so the user lands on "add your first
+  // item" instead of hunting for it. One-shot, gated by a flag set at account creation.
+  useEffect(()=>{
+    if(!loaded || !IS_BINTROVE) return;
+    let flag=null; try{ flag=sessionStorage.getItem("bt_open_add_first"); }catch(e){}
+    if(flag){ try{ sessionStorage.removeItem("bt_open_add_first"); }catch(e){} setPage("inventory"); setAddSignal(n=>n+1); }
+  },[loaded]);
+
   // ── On load: if ?signin=1 or ?signup=1 in URL, open auth modal immediately ──
   useEffect(()=>{
     try {
@@ -372,7 +381,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
-          try { if(window.gtag) gtag('event','sign_up',{ method:'account', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
+          try { if(window.gtag) window.gtag('event','sign_up',{ method:'account', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
+          try { if(IS_BINTROVE) sessionStorage.setItem("bt_open_add_first","1"); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
         }
         const { count: facCount } = await SB.from("district_members")
@@ -417,7 +427,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 method:"POST", headers:{"Content-Type":"application/json"},
                 body:JSON.stringify({org_id:orgData.id, org_email:orgData.email, is_team_member:false}),
               }).catch(()=>{});
-              try { if(window.gtag) gtag('event','sign_up',{ method:'google', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
+              try { if(window.gtag) window.gtag('event','sign_up',{ method:'google', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
             }
           }catch(_){}
         }

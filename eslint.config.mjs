@@ -5,7 +5,7 @@ import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 
 export default [
-  { ignores: ["**/node_modules/**", "**/dist/**", "supabase/functions/**", ".vercel/**"] },
+  { ignores: ["**/node_modules/**", "**/dist/**", "supabase/functions/**", ".vercel/**", "ios/**", "ios-*/**", "android/**"] },
   {
     files: ["**/*.{js,jsx}"],
     plugins: { "react-hooks": reactHooks },
