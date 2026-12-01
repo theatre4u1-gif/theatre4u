@@ -4,7 +4,7 @@
 import React, { useState, useEffect } from "react";
 import { APP_NAME } from "./config.js";
 import { doorUrl } from "./helpers.js";
-import { SB } from "./supabase.js";
+import { SB, callEdgeFn } from "./supabase.js";
 import { DEFAULT_LOAN_TERMS, platformNotice } from "./agreements.js";
 import { CameraScanner, codeFromScan } from "./rentals.jsx";
 
@@ -26,6 +26,12 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
 
   const blank = { direction:"out", counterparty_name:"", counterparty_contact:"", item_name:"", item_ref:null, quantity:1, date_out:new Date().toISOString().slice(0,10), due_date:"", notes:"" };
   const [form, setForm] = useState(blank);
+  // "Lend to a program" (owner-initiated loan to another Theatre4u program).
+  const [progMode,   setProgMode]   = useState(false);
+  const [orgQ,       setOrgQ]       = useState("");
+  const [orgResults, setOrgResults] = useState([]);
+  const [orgSearching, setOrgSearching] = useState(false);
+  const [pickedOrg,  setPickedOrg]  = useState(null); // {id,name}
 
   useEffect(()=>{
     if(!userId) return;
@@ -57,7 +63,20 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
     setForm(f=>({...f, item_name: it.name, item_ref: it.id })); setPickScan(false); flash("✓ Selected "+it.name);
   };
 
-  const openAdd  = (dir="out") => { setActive(null); setForm({...blank, direction:dir}); setModal("add"); };
+  const openAdd  = (dir="out") => { setActive(null); setProgMode(false); setForm({...blank, direction:dir}); setModal("add"); };
+  const openLendProgram = () => { setActive(null); setForm({...blank, direction:"out"}); setPickedOrg(null); setOrgQ(""); setOrgResults([]); setProgMode(true); setModal("add"); };
+  const closeModal = () => { setModal(null); setActive(null); setProgMode(false); setPickedOrg(null); setOrgResults([]); };
+  const searchPrograms = async (q) => {
+    setOrgQ(q);
+    if(q.trim().length < 2){ setOrgResults([]); return; }
+    setOrgSearching(true);
+    try {
+      const { data:sess } = await SB.auth.getSession();
+      const r = await callEdgeFn("lend-to-program", { action:"search_programs", q, exclude_org_id:userId }, sess?.session?.access_token);
+      setOrgResults((r && r.programs) || []);
+    } catch(e){ setOrgResults([]); }
+    setOrgSearching(false);
+  };
   const openEdit = (l) => { setActive(l); setForm({ direction:l.direction, counterparty_name:l.counterparty_name||"", counterparty_contact:l.counterparty_contact||"", item_name:l.item_name||"", item_ref:l.item_ref||null, quantity:l.quantity||1, date_out:l.date_out||"", due_date:l.due_date||"", notes:l.notes||"" }); setModal("edit"); };
 
   // ── Inventory sync for LENT-OUT items (only flips In Stock <-> Checked Out; never
@@ -83,6 +102,30 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
   };
 
   const save = async() => {
+    // Owner-initiated loan to another Theatre4u program — goes through the edge function,
+    // which writes both the lender's "out" row and the borrower's mirrored "in" row.
+    if(progMode){
+      if(!pickedOrg){ flash("❌ Pick a program to lend to"); return; }
+      if(!form.item_name.trim()){ flash("❌ Add what you're lending"); return; }
+      setSaving(true);
+      try {
+        const { data:sess } = await SB.auth.getSession();
+        const r = await callEdgeFn("lend-to-program", {
+          action:"create", lender_org_id:userId, borrower_org_id:pickedOrg.id,
+          item_name:form.item_name.trim(), item_ref:form.item_ref||null,
+          quantity:parseInt(form.quantity,10)||1, date_out:form.date_out||null, due_date:form.due_date||null, notes:form.notes.trim()||null,
+        }, sess?.session?.access_token);
+        if(r && r.ok && r.loan){
+          setLoans(p=>[r.loan,...p]); flash("✓ Lent to "+pickedOrg.name);
+          closeModal();
+          if(r.loan.item_ref) await markItemOut(r.loan.item_ref);
+        } else {
+          flash("❌ "+(r && r.error==="not_authorized_for_lender" ? "You can only lend from your own program." : "Could not lend. Try again."));
+        }
+      } catch(e){ flash("❌ Could not lend. Try again."); }
+      setSaving(false);
+      return;
+    }
     if(!form.counterparty_name.trim()){ flash("❌ Add the organization or person's name"); return; }
     if(!form.item_name.trim()){ flash("❌ Add what was borrowed or lent"); return; }
     setSaving(true);
@@ -114,16 +157,39 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
     setSaving(false);
   };
 
+  // Program-to-program loans (loan_group_id set) sync both mirrored rows through the edge fn.
+  const groupCall = async (action, l) => {
+    const { data:sess } = await SB.auth.getSession();
+    return await callEdgeFn("lend-to-program", { action, loan_group_id:l.loan_group_id }, sess?.session?.access_token);
+  };
   const markReturned = async(l) => {
+    if(l.loan_group_id){
+      const r = await groupCall("return", l);
+      if(r && r.ok){ setLoans(p=>p.map(x=>x.loan_group_id===l.loan_group_id?{...x,returned:true,returned_at:new Date().toISOString()}:x)); flash("✓ Marked returned"); if(l.direction==="out" && l.item_ref) await markItemInIfClear(l.item_ref, l.id); }
+      else flash("❌ Could not update");
+      return;
+    }
     const { data, error } = await SB.from("external_loans").update({ returned:true, returned_at:new Date().toISOString() }).eq("id",l.id).select().single();
     if(!error && data){ setLoans(p=>p.map(x=>x.id===data.id?data:x)); flash("✓ Marked returned"); if(l.direction==="out" && l.item_ref) await markItemInIfClear(l.item_ref, l.id); }
   };
   const reopen = async(l) => {
+    if(l.loan_group_id){
+      const r = await groupCall("reopen", l);
+      if(r && r.ok){ setLoans(p=>p.map(x=>x.loan_group_id===l.loan_group_id?{...x,returned:false,returned_at:null}:x)); flash("Reopened"); if(l.direction==="out" && l.item_ref) await markItemOut(l.item_ref); }
+      else flash("❌ Could not update");
+      return;
+    }
     const { data, error } = await SB.from("external_loans").update({ returned:false, returned_at:null }).eq("id",l.id).select().single();
     if(!error && data){ setLoans(p=>p.map(x=>x.id===data.id?data:x)); flash("Reopened"); if(l.direction==="out" && l.item_ref) await markItemOut(l.item_ref); }
   };
   const remove = async(l) => {
     if(!confirm("Delete this record?")) return;
+    if(l.loan_group_id){
+      const r = await groupCall("delete", l);
+      if(r && r.ok){ setLoans(p=>p.filter(x=>x.loan_group_id!==l.loan_group_id)); flash("Deleted"); if(l.direction==="out" && !l.returned && l.item_ref) await markItemInIfClear(l.item_ref, l.id); }
+      else flash("❌ Could not delete");
+      return;
+    }
     await SB.from("external_loans").delete().eq("id",l.id);
     setLoans(p=>p.filter(x=>x.id!==l.id));
     flash("Deleted");
@@ -226,11 +292,12 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20,flexWrap:"wrap",gap:10}}>
         <div>
           <h2 style={{fontFamily:"'Playfair Display',serif",fontSize:22,marginBottom:4}}>Borrowed & Lent</h2>
-          <p style={{color:"var(--faint)",fontSize:13,maxWidth:560,lineHeight:1.5}}>Track items you've borrowed from or lent to schools and organizations that aren't on {APP_NAME} — so you always know who has what and when it's due back.</p>
+          <p style={{color:"var(--faint)",fontSize:13,maxWidth:560,lineHeight:1.5}}>Track items you've borrowed or lent — including one-click loans to other {APP_NAME} programs — so you always know who has what and when it's due back.</p>
         </div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
           <button onClick={()=>{setTermsDraft(loanTerms||DEFAULT_LOAN_TERMS);setShowTerms(true);}} className="btn btn-o" style={{fontSize:12}}>📝 Edit loan terms</button>
-          <button onClick={()=>openAdd("out")} className="btn btn-g" style={{fontSize:12}}>＋ Lent out</button>
+          <button onClick={openLendProgram} className="btn btn-g" style={{fontSize:12}}>🤝 Lend to a program</button>
+          <button onClick={()=>openAdd("out")} className="btn btn-o" style={{fontSize:12}}>＋ Lent out</button>
           <button onClick={()=>openAdd("in")} className="btn btn-o" style={{fontSize:12}}>＋ Borrowed</button>
         </div>
       </div>
@@ -263,6 +330,7 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
               <div style={{flex:1,minWidth:200}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:4}}>
                   <span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:20,background:l.direction==="out"?"rgba(212,168,67,.15)":"rgba(66,165,245,.15)",color:l.direction==="out"?"var(--gold)":"var(--blue)"}}>{l.direction==="out"?"Lent out →":"← Borrowed"}</span>
+                  {l.loan_group_id&&<span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:20,background:"rgba(15,110,107,.14)",color:"#0F6E6B"}}>🤝 Program loan</span>}
                   {l.returned&&<span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:20,background:"rgba(76,175,80,.15)",color:"var(--green)"}}>Returned</span>}
                   {isOverdue(l)&&<span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:20,background:"rgba(229,57,53,.15)",color:"var(--red)"}}>Overdue</span>}
                 </div>
@@ -276,9 +344,9 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
               <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"stretch"}}>
                 {!l.returned ? <button onClick={()=>markReturned(l)} className="btn btn-g btn-sm" style={{fontSize:11}}>Mark returned</button> : <button onClick={()=>reopen(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>Reopen</button>}
                 <button onClick={()=>printLoan(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>🖨 Print agreement</button>
-                <button onClick={()=>invite(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>✉️ Invite to {APP_NAME}</button>
-                <button onClick={()=>openEdit(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>Edit</button>
-                <button onClick={()=>remove(l)} className="btn btn-o btn-sm" style={{fontSize:11,color:"var(--red)"}}>Delete</button>
+                {!l.loan_group_id&&<button onClick={()=>invite(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>✉️ Invite to {APP_NAME}</button>}
+                {!l.loan_group_id&&<button onClick={()=>openEdit(l)} className="btn btn-o btn-sm" style={{fontSize:11}}>Edit</button>}
+                {(!l.loan_group_id || l.direction==="out")&&<button onClick={()=>remove(l)} className="btn btn-o btn-sm" style={{fontSize:11,color:"var(--red)"}}>Delete</button>}
               </div>
             </div>
           ))}
@@ -286,9 +354,34 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
       )}
 
       {modal&&(
-        <div onClick={()=>{setModal(null);setActive(null);}} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+        <div onClick={closeModal} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
           <div onClick={e=>e.stopPropagation()} style={{background:"var(--cream)",border:"1px solid var(--border)",borderRadius:12,padding:20,width:"100%",maxWidth:480,maxHeight:"90vh",overflowY:"auto"}}>
-            <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:19,marginBottom:14}}>{active?"Edit record":form.direction==="out"?"Item lent out":"Item borrowed"}</h3>
+            <h3 style={{fontFamily:"'Playfair Display',serif",fontSize:19,marginBottom:14}}>{progMode?"Lend to a program":active?"Edit record":form.direction==="out"?"Item lent out":"Item borrowed"}</h3>
+            {progMode ? (
+              <div style={{marginBottom:10}}>
+                <label style={label}>Lend to which program?</label>
+                {pickedOrg ? (
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,border:"1px solid var(--border)",borderRadius:8,padding:"8px 10px",background:"var(--white)"}}>
+                    <span style={{fontWeight:700,fontSize:14}}>🤝 {pickedOrg.name}</span>
+                    <button type="button" onClick={()=>{setPickedOrg(null);setOrgResults([]);setOrgQ("");}} className="btn btn-o btn-sm" style={{fontSize:11}}>Change</button>
+                  </div>
+                ) : (<>
+                  <input style={inp} value={orgQ} onChange={e=>searchPrograms(e.target.value)} placeholder="Search programs by name…" autoFocus/>
+                  {orgSearching && <div style={{fontSize:12,color:"var(--faint)",marginTop:6}}>Searching…</div>}
+                  {orgResults.length>0 && (
+                    <div style={{marginTop:6,border:"1px solid var(--border)",borderRadius:8,maxHeight:180,overflowY:"auto",background:"var(--white)"}}>
+                      {orgResults.map(o=>(
+                        <div key={o.id} onClick={()=>{setPickedOrg({id:o.id,name:o.name});setOrgResults([]);}} style={{padding:"8px 10px",borderBottom:"1px solid var(--border)",cursor:"pointer"}}>
+                          <div style={{fontWeight:600,fontSize:14}}>{o.name}</div>
+                          {o.location&&<div style={{fontSize:11,color:"var(--faint)"}}>{o.location}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {orgQ.trim().length>=2 && !orgSearching && orgResults.length===0 && <div style={{fontSize:12,color:"var(--faint)",marginTop:6}}>No programs found. They need a Theatre4u account to receive a loan this way.</div>}
+                </>)}
+              </div>
+            ) : (<>
             <div style={{marginBottom:10}}>
               <label style={label}>Type</label>
               <div style={{display:"flex",gap:8}}>
@@ -304,6 +397,7 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
               <label style={label}>Their email or phone (optional)</label>
               <input style={inp} value={form.counterparty_contact} onChange={e=>setForm(f=>({...f,counterparty_contact:e.target.value}))} placeholder="name@example.com"/>
             </div>
+            </>)}
             <div style={row2}>
               <div>
                 <label style={label}>Item</label>
@@ -334,8 +428,8 @@ export function ExternalLoans({ userId, org, items=[], onItemSync }){
               <textarea style={{...inp,minHeight:60,resize:"vertical"}} value={form.notes} onChange={e=>setForm(f=>({...f,notes:e.target.value}))} placeholder="Condition, who arranged it, etc."/>
             </div>
             <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-              <button onClick={()=>{setModal(null);setActive(null);}} className="btn btn-o" style={{fontSize:13}}>Cancel</button>
-              <button onClick={save} disabled={saving} className="btn btn-g" style={{fontSize:13}}>{saving?"Saving…":active?"Save changes":"Add"}</button>
+              <button onClick={closeModal} className="btn btn-o" style={{fontSize:13}}>Cancel</button>
+              <button onClick={save} disabled={saving} className="btn btn-g" style={{fontSize:13}}>{saving?"Saving…":progMode?"Lend":active?"Save changes":"Add"}</button>
             </div>
           </div>
         </div>
