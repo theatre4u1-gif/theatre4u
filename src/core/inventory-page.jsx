@@ -381,11 +381,74 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       } else {
         const w = window.open("", "_blank", "width=950,height=720");
         if (!w) { alert("Pop-up blocked — please allow pop-ups for "+APP_HOST+" and try again."); setPrintingQR(false); return; }
-        w.document.write(`<html><head><title>QR Labels</title>${styleBlock}</head><body>${controls}<div class="grid">${labels}</div></body></html>`);
+        w.document.write(`<html><head><meta charset="utf-8"><title>QR Labels</title>${styleBlock}</head><body>${controls}<div class="grid">${labels}</div></body></html>`);
         w.document.close();
         setTimeout(() => { try { w.print(); } catch(e){} }, 500);
       }
     } finally { setPrintingQR(false); }
+  };
+
+  // ── Home-inventory PDF export (BinTrove) — the insurance / disaster-claim artifact. ──
+  // Builds a clean, printable report (photos + est. values, grouped by location) and opens
+  // the browser print dialog, so "Save as PDF" produces a document people actually keep.
+  const [exportingPDF, setExportingPDF] = useState(false);
+  const exportInventoryPDF = () => {
+    const exp = (rows.length > 0 ? rows : items) || [];
+    if (!exp.length) { alert("Nothing to export yet — add a few items first."); return; }
+    setExportingPDF(true);
+    try {
+      const esc = (s) => String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+      const money = (v) => { const n = parseFloat(v); return isFinite(n) && n>0 ? "$"+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : "—"; };
+      const photoOf = (it) => (Array.isArray(it.images)&&it.images[0]) || it.image || "";
+      // Group by location so the report reads room-by-room.
+      const groups = {};
+      exp.forEach(it => { const k = (it.location && String(it.location).trim()) || "Unsorted"; (groups[k] = groups[k] || []).push(it); });
+      const keys = Object.keys(groups).sort((a,b)=> a==="Unsorted"?1 : b==="Unsorted"?-1 : a.localeCompare(b));
+      let totalVal = 0, totalQty = 0;
+      const section = (k) => {
+        const list = groups[k];
+        const rowsHtml = list.map(it => {
+          const cat = vCAT[it.category] || CAT[it.category] || CAT.other;
+          const qty = parseInt(it.quantity,10) || 1; totalQty += qty;
+          const val = parseFloat(it.purchase_cost); if (isFinite(val)&&val>0) totalVal += val*qty;
+          const p = photoOf(it);
+          return "<tr>"
+            + "<td class='ph'>"+(p?"<img src='"+esc(p)+"'/>":"<div class='noph'>📦</div>")+"</td>"
+            + "<td><div class='nm'>"+esc(it.name||"Untitled")+"</div>"+(it.notes?"<div class='nt'>"+esc(it.notes)+"</div>":"")+"</td>"
+            + "<td>"+esc((cat&&cat.label)||"Item")+"</td>"
+            + "<td class='c'>"+qty+"</td>"
+            + "<td class='r'>"+money(it.purchase_cost)+"</td>"
+            + "</tr>";
+        }).join("");
+        return "<h2>"+esc(k)+" <span>"+list.length+" item"+(list.length!==1?"s":"")+"</span></h2>"
+          + "<table><thead><tr><th class='ph'></th><th>Item</th><th>Category</th><th class='c'>Qty</th><th class='r'>Est. value</th></tr></thead><tbody>"+rowsHtml+"</tbody></table>";
+      };
+      const body = keys.map(section).join("");
+      const today = new Date().toLocaleDateString(undefined,{year:"numeric",month:"long",day:"numeric"});
+      const owner = esc(org?.director_name || org?.name || "");
+      const css = "<style>"
+        + "*{box-sizing:border-box}body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#163230;margin:0;padding:28px 30px}"
+        + ".hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #0F6E6B;padding-bottom:12px;margin-bottom:6px}"
+        + ".hd .ti{font-size:24px;font-weight:800;color:#0F6E6B}.hd .su{font-size:12.5px;color:#5d706d;margin-top:3px}"
+        + ".hd .mt{text-align:right;font-size:12px;color:#5d706d;line-height:1.6}"
+        + ".sum{display:flex;gap:26px;margin:14px 0 8px;font-size:13px;color:#163230}.sum b{color:#0F6E6B;font-size:16px}"
+        + "h2{font-size:15px;margin:22px 0 6px;color:#0A5450;border-bottom:1px solid #e7e2d7;padding-bottom:4px}h2 span{font-weight:600;font-size:12px;color:#5d706d;margin-left:6px}"
+        + "table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;color:#5d706d;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.4px;padding:5px 8px;border-bottom:1px solid #e7e2d7}"
+        + "td{padding:6px 8px;border-bottom:1px solid #f0ece2;vertical-align:middle}td.ph,th.ph{width:46px}td.ph img{width:38px;height:38px;object-fit:cover;border-radius:6px;display:block}.noph{width:38px;height:38px;border:1px solid #e7e2d7;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:18px}"
+        + ".nm{font-weight:700}.nt{font-size:11px;color:#5d706d;margin-top:1px}td.c,th.c{text-align:center}td.r,th.r{text-align:right;white-space:nowrap}"
+        + ".ft{margin-top:26px;border-top:1px solid #e7e2d7;padding-top:10px;font-size:10.5px;color:#9aa8a5;line-height:1.6}"
+        + "@media print{body{padding:0}.hd{padding-top:6px}}"
+        + "</style>";
+      const header = "<div class='hd'><div><div class='ti'>Home Inventory</div><div class='su'>"+(owner?owner+" · ":"")+"Generated by BinTrove</div></div>"
+        + "<div class='mt'>"+today+"<br>"+exp.length+" items"+(keys.length>1?" · "+keys.length+" locations":"")+"</div></div>";
+      const summary = "<div class='sum'><div><b>"+exp.length+"</b> items</div><div><b>"+totalQty+"</b> total pieces</div>"+(totalVal>0?"<div>Est. total value <b>$"+totalVal.toLocaleString(undefined,{maximumFractionDigits:0})+"</b></div>":"")+"</div>";
+      const footer = "<div class='ft'>This inventory was generated from your BinTrove account on "+today+". Estimated values are the amounts you entered and are provided for your records (e.g. insurance or moving). Keep this document with your important papers.</div>";
+      const w = window.open("", "_blank");
+      if (!w) { alert("Pop-up blocked — please allow pop-ups for "+APP_HOST+" and try again."); setExportingPDF(false); return; }
+      w.document.write("<html><head><meta charset='utf-8'><title>Home Inventory</title>"+css+"</head><body>"+header+summary+body+footer+"</body></html>");
+      w.document.close();
+      setTimeout(() => { try { w.print(); } catch(e){} }, 600);
+    } finally { setExportingPDF(false); }
   };
 
   const atLimit   = plan==="free" && items.length >= 25;
@@ -493,6 +556,10 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
               onClick={printQRFiltered} title="Print QR labels for visible items">
               {printingQR ? "Generating…" : ("🖨 Print QR" + (rows.length ? " ("+rows.length+")" : ""))}
             </button>
+            {IS_BINTROVE&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={exportingPDF}
+              onClick={exportInventoryPDF} title="Export a home-inventory PDF (for insurance, moving, or your records)">
+              {exportingPDF ? "Preparing…" : "📄 Export PDF"}
+            </button>}
             {canAdd&&<div style={{position:"relative"}}>
               <button className="btn btn-g" onClick={()=>setAddMenu(m=>!m)} title="Add items">
                 <span style={{width:15,height:15,display:"flex"}}>{Ic.plus}</span>Add <span style={{fontSize:10,marginLeft:2}}>▾</span>
