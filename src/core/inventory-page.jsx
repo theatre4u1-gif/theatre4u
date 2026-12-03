@@ -20,8 +20,13 @@ import { ExternalLoans } from "./external-loans.jsx";
 import { RentalsPage } from "./rentals.jsx";
 import { UpgradePrompt } from "./billing.jsx";
 
-export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null}){
+export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null}){
     const[upgradeReason,setUpgradeReason]=useState(null);
+  // Well-timed free→paid nudge: shows once a free user has added enough items to have felt
+  // the value (the activation milestone), but before the hard cap. Dismissible per session so
+  // it never nags. Keyed per org so switching accounts re-evaluates.
+  const[nudgeDismissed,setNudgeDismissed]=useState(()=>{ try{ return sessionStorage.getItem("t4u_upnudge_"+userId)==="1"; }catch(e){ return false; } });
+  const dismissNudge=()=>{ try{ sessionStorage.setItem("t4u_upnudge_"+userId,"1"); }catch(e){} setNudgeDismissed(true); };
   const[pendingMsg,setPendingMsg]=useState("");
   const[showBatch,setShowBatch]=useState(false); // BinTrove AI batch (scan a box)
   // The BinTrove door is always the "home" vertical — regardless of the underlying org's
@@ -420,6 +425,22 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
           {atLimit?"⚠️ Item limit reached — upgrade to add more items.":"⚡ "+items.length+"/25 items used on free plan."}
         </span>
         <button className="btn btn-g" style={{padding:"5px 14px",fontSize:12}} onClick={()=>setUpgradeReason("Upgrade to Pro for unlimited inventory, full "+getExchangeName(org?.vertical)+" access, and more.")}>Upgrade →</button>
+      </div>
+    )}
+    {/* Activation-milestone upgrade nudge — fires once a free user crosses 10 items (they've
+        clearly activated) but before the near/at-limit banners take over. Dismissible for the
+        session. This is the main free→paid prompt for BinTrove, which has no /25 banner. */}
+    {plan==="free" && items.length>=10 && !nearLimit && !atLimit && !nudgeDismissed && (
+      <div style={{background:IS_BINTROVE?"rgba(15,110,107,.09)":"rgba(212,168,67,.1)",border:"1px solid "+(IS_BINTROVE?"rgba(15,110,107,.28)":"rgba(212,168,67,.25)"),borderRadius:10,padding:"12px 14px",marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>
+        <span style={{fontSize:13.5,color:IS_BINTROVE?"#0F6E6B":"var(--gold)",fontWeight:600,lineHeight:1.45}}>
+          {IS_BINTROVE
+            ? "🎉 "+items.length+" things tracked! Upgrade for unlimited bins, more photos per item, and priority support."
+            : "🎉 "+items.length+" items in! Upgrade to Pro for unlimited inventory, QR labels, the Funding Tracker, and Backstage Exchange."}
+        </span>
+        <div style={{display:"flex",alignItems:"center",gap:6,whiteSpace:"nowrap"}}>
+          <button className={IS_BINTROVE?"btn":"btn btn-g"} style={IS_BINTROVE?{padding:"6px 15px",fontSize:12.5,background:"#0F6E6B",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}:{padding:"6px 15px",fontSize:12.5}} onClick={()=>{ if(IS_BINTROVE && onUpgrade){ onUpgrade(); } else { setUpgradeReason("Upgrade to Pro for unlimited inventory, full "+getExchangeName(org?.vertical)+" access, and more."); } }}>See plans →</button>
+          <button onClick={dismissNudge} aria-label="Dismiss" style={{background:"none",border:"none",color:"var(--faint,#999)",fontSize:18,lineHeight:1,cursor:"pointer",padding:"2px 6px",fontFamily:"inherit"}}>×</button>
+        </div>
       </div>
     )}
     <div style={{position:"relative"}}>
