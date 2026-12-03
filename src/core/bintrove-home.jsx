@@ -24,6 +24,30 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
   const step2 = itemCount >= 3;      // built the habit — enough to actually search later
   const coreDone = step1 && step2;   // onboarding "complete" never depends on printing
 
+  // ── Share whole inventory: get-or-create orgs.inventory_share_token, copy the public link. ──
+  const [shareMsg, setShareMsg] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const shareInventory = async () => {
+    if (!orgId) return;
+    setSharing(true);
+    try {
+      let token = null;
+      const { data: cur } = await SB.from("orgs").select("inventory_share_token").eq("id", orgId).maybeSingle();
+      token = cur?.inventory_share_token || null;
+      if (!token) {
+        token = (crypto.randomUUID && crypto.randomUUID()) || null;
+        const { error } = await SB.from("orgs").update({ inventory_share_token: token }).eq("id", orgId);
+        if (error || !token) { setShareMsg("Couldn't create a link — please try again."); setTimeout(() => setShareMsg(""), 3500); setSharing(false); return; }
+      }
+      const link = "https://bintrove.com/share.html?t=" + token;
+      let copied = false;
+      try { await navigator.clipboard.writeText(link); copied = true; } catch (e) {}
+      if (!copied) { try { window.prompt("Copy this link to share your inventory:", link); copied = true; } catch (e) {} }
+      setShareMsg(copied ? "🔗 Share link copied — anyone with it can view your items (read-only)." : "Share link ready.");
+      setTimeout(() => setShareMsg(""), 4000);
+    } finally { setSharing(false); }
+  };
+
   useEffect(() => {
     let live = true;
     (async () => {
@@ -118,11 +142,22 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
       </div>
 
       {/* Quick actions */}
-      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 22 }}>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: itemCount > 0 ? 12 : 22 }}>
         {action("Add an item", "📸", () => add && add())}
         {action("Add a bin", "➕", () => add && add())}
         {action("Browse my bins", "🔎", () => goInventory && goInventory())}
       </div>
+
+      {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show. */}
+      {itemCount > 0 && (
+        <div style={{ marginBottom: 22 }}>
+          <button onClick={shareInventory} disabled={sharing} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: "#fff", border: "1.5px solid " + TEAL, color: TEAL, borderRadius: 11, padding: "9px 16px", fontWeight: 700, fontSize: 13.5, cursor: "pointer" }}>
+            {sharing ? "Preparing…" : "🔗 Share my inventory"}
+          </button>
+          <span style={{ fontSize: 12, color: MUT, marginLeft: 10 }}>Send family or a helper a read-only link — no account needed.</span>
+          {shareMsg && <div style={{ marginTop: 8, fontSize: 12.5, color: TEAL, fontWeight: 600 }}>{shareMsg}</div>}
+        </div>
+      )}
 
       {/* Recent */}
       <div style={card}>
