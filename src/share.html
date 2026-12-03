@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>A shared bin · BinTrove</title>
+<link rel="icon" href="/favicon-bintrove.png">
+<style>
+  :root{--teal:#0F6E6B;--teal-d:#0A5450;--gold:#D3A13C;--ink:#163230;--cream:#FBF4E6;--line:#e7e2d7;--mut:#5d706d}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--cream);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:720px;margin:0 auto;padding:0 16px 64px}
+  header{background:linear-gradient(135deg,var(--teal),var(--teal-d));color:#fff;padding:20px 16px;text-align:center}
+  header img{height:34px;vertical-align:middle}
+  header .tag{font-size:12px;color:#bfe3dd;font-weight:700;letter-spacing:.4px;margin-top:4px}
+  .binhd{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin:18px 0}
+  .binhd h1{font-size:22px;margin:0 0 4px;color:var(--teal)}
+  .binhd .meta{font-size:13px;color:var(--mut)}
+  .binhd .desc{font-size:13.5px;color:var(--ink);margin-top:8px;line-height:1.5}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  .it{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .it .ph{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#f1ede3}
+  .it .noph{width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:34px;background:#f1ede3}
+  .it .body{padding:10px 11px}
+  .it .nm{font-weight:700;font-size:14px;line-height:1.3}
+  .it .sub{font-size:12px;color:var(--mut);margin-top:3px}
+  .cta{background:#fff;border:2px solid var(--teal);border-radius:16px;padding:22px;text-align:center;margin-top:22px}
+  .cta h2{font-size:19px;margin:0 0 6px;color:var(--teal)}
+  .cta p{font-size:14px;color:var(--mut);margin:0 0 14px;line-height:1.5}
+  .cta a{display:inline-block;background:var(--teal);color:#fff;text-decoration:none;font-weight:800;font-size:15px;padding:13px 26px;border-radius:12px}
+  .state{text-align:center;padding:60px 20px;color:var(--mut);font-size:15px}
+  .ft{text-align:center;font-size:11.5px;color:#9aa8a5;margin-top:26px;line-height:1.6}
+  .ft a{color:#9aa8a5}
+</style>
+</head>
+<body>
+<header>
+  <a href="https://bintrove.com" style="text-decoration:none"><img src="/logo-bintrove.png" alt="BinTrove"></a>
+  <div class="tag">📦 SHARED BIN</div>
+</header>
+<div class="wrap">
+  <div id="root"><div class="state">Loading this bin…</div></div>
+  <div class="ft">
+    Shared with you via <a href="https://bintrove.com">BinTrove</a> — know what's in every bin without opening one.<br>
+    BinTrove · Artstracker LLC
+  </div>
+</div>
+<script>
+(function(){
+  var SUPA="https://mdwuholylehviwezmadf.supabase.co";
+  var ANON="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1kd3Vob2x5bGVodml3ZXptYWRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4NTMxMTUsImV4cCI6MjEwODQyOTExNX0.qi0bttnxQp5Z5_3tMpkKX-c5BM6vbYIHDniUKvi1Fe0";
+  var root=document.getElementById("root");
+  function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];});}
+  var cta='<div class="cta"><h2>Make your own — free</h2><p>BinTrove turns "which bin is that in?" into a two-second search. Snap a photo of what’s in a bin, and find anything later without digging.</p><a href="https://bintrove.com/?signup=1">Start free →</a></div>';
+  function msg(t){root.innerHTML='<div class="state">'+esc(t)+'</div>'+cta;}
+  var m=/[?&]t=([^&]+)/.exec(location.search);
+  var token=m?decodeURIComponent(m[1]):"";
+  if(!token){ msg("This share link looks incomplete."); return; }
+  fetch(SUPA+"/functions/v1/shared-bin?t="+encodeURIComponent(token),{headers:{apikey:ANON,Authorization:"Bearer "+ANON}})
+    .then(function(r){return r.json();})
+    .then(function(d){
+      if(!d||!d.ok){ msg(d&&d.error==="not_found"?"This bin isn’t shared anymore.":"We couldn’t load this bin."); return; }
+      var b=d.bin||{}, items=d.items||[];
+      var head='<div class="binhd"><h1>'+esc(b.name||"Bin")+'</h1><div class="meta">'+(items.length)+' item'+(items.length!==1?'s':'')+(b.room?' · '+esc(b.room):'')+(b.code?' · '+esc(b.code):'')+'</div>'+(b.description?'<div class="desc">'+esc(b.description)+'</div>':'')+'</div>';
+      var grid;
+      if(!items.length){ grid='<div class="state">This bin is empty.</div>'; }
+      else{
+        grid='<div class="grid">'+items.map(function(it){
+          var ph=it.photo?'<img class="ph" src="'+esc(it.photo)+'" alt="" loading="lazy">':'<div class="noph">📦</div>';
+          var sub=[it.category,(it.qty&&it.qty>1?'×'+it.qty:'')].filter(Boolean).join(' · ');
+          return '<div class="it">'+ph+'<div class="body"><div class="nm">'+esc(it.name)+'</div>'+(sub?'<div class="sub">'+esc(sub)+'</div>':'')+'</div></div>';
+        }).join('')+'</div>';
+      }
+      root.innerHTML=head+grid+cta;
+      document.title=(b.name?b.name+" · ":"")+"Shared bin · BinTrove";
+    })
+    .catch(function(){ msg("We couldn’t load this bin. Please try again."); });
+})();
+</script>
+</body>
+</html>

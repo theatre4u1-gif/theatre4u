@@ -14,6 +14,7 @@ export default defineConfig({
         main: resolve(__dirname, 'src/index.html'),
         artstracker: resolve(__dirname, 'src/home-artstracker.html'),
         bintrove: resolve(__dirname, 'src/home-bintrove.html'),
+        share: resolve(__dirname, 'src/share.html'),
       },
     },
   },

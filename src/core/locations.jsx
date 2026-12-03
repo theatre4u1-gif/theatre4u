@@ -429,6 +429,27 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
     w.document.close();
   };
 
+  // Share a bin: ensure it has a share_token (owner-only update under RLS), then copy the
+  // public read-only link. The link never expires; revoke by clearing the token (future).
+  const [sharing, setSharing] = useState(false);
+  const shareLocation = async (loc) => {
+    setSharing(true);
+    try {
+      let token = loc.share_token;
+      if (!token) {
+        token = (crypto.randomUUID && crypto.randomUUID()) || null;
+        const { error } = await SB.from("storage_locations").update({ share_token: token }).eq("id", loc.id);
+        if (error) { flash("❌ Couldn't create a share link — please try again."); setSharing(false); return; }
+        setLocations(p => p.map(x => x.id === loc.id ? { ...x, share_token: token } : x));
+      }
+      const link = "https://bintrove.com/share.html?t=" + token;
+      let copied = false;
+      try { await navigator.clipboard.writeText(link); copied = true; } catch (e) {}
+      if (!copied) { try { window.prompt("Copy this share link:", link); copied = true; } catch (e) {} }
+      flash(copied ? "🔗 Share link copied" : "Share link ready");
+    } finally { setSharing(false); }
+  };
+
   const card = { background:"var(--parch)",border:"1px solid var(--border)",borderRadius:10,padding:14,marginBottom:10 };
   const inp  = { background:"var(--white)",border:"1px solid var(--border)",borderRadius:6,padding:"8px 10px",color:"var(--text)",fontSize:13,fontFamily:"inherit",outline:"none",width:"100%",boxSizing:"border-box" };
   const lbl  = { fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1,color:"var(--muted)",display:"block",marginBottom:4 };
@@ -484,6 +505,9 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
                     onClick={() => (typeof window!=="undefined" && window.__t4u_nav_labels)
                       ? window.__t4u_nav_labels({ mode:"locations", selectId: currentLoc.id })
                       : printLocationQR(currentLoc)}>🖨 Print QR Label</button>
+                  {IS_BINTROVE && <button className="btn btn-o bsm" style={{ fontSize:11 }} disabled={sharing}
+                    title="Copy a read-only link to this bin's contents — anyone with the link can see what's inside (no account needed)"
+                    onClick={() => shareLocation(currentLoc)}>{sharing ? "…" : "🔗 Share"}</button>}
                   <button className="btn btn-o bsm" onClick={() => { setActive(currentLoc); setModal("edit"); }}>Edit</button>
                   <button className="btn btn-d bsm" onClick={() => deleteLocation(currentLoc.id)}>Delete</button>
                 </div>
