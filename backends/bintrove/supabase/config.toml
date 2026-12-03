@@ -1,0 +1,14 @@
+# Supabase CLI config for the BinTrove backend ONLY (project ref mdwuholylehviwezmadf).
+# Deploy from the repo root with an explicit project ref, for example:
+#   supabase --workdir backends/bintrove functions deploy signup-notify --project-ref mdwuholylehviwezmadf
+# These functions authenticate callers in code, so gateway JWT verification stays off.
+project_id = "bintrove"
+
+[functions.send-sequence-email]
+verify_jwt = false
+
+[functions.signup-notify]
+verify_jwt = false
+
+[functions.email-sequence-scheduler]
+verify_jwt = false

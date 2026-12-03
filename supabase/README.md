@@ -1,5 +1,11 @@
 # Supabase backup — source-of-truth snapshot
 
+> **BinTrove email functions (Dec 2026):** `send-sequence-email`, `signup-notify` and
+> `email-sequence-scheduler` for the BinTrove backend (`mdwuholylehviwezmadf`) live in
+> `backends/bintrove/supabase/functions/`. Do NOT deploy the copies in this folder to BinTrove:
+> they lack caller authorization. Deploy BinTrove's with
+> `supabase --workdir backends/bintrove functions deploy <slug> --project-ref mdwuholylehviwezmadf`.
+
 This folder is a backup of the server side of the platform, so the schema and
 server logic no longer live only inside the live Supabase project. Snapshot
 taken July 17, 2026 from project `ldmmphwivnnboyhlxipl` (theatre4u-marketplace).
