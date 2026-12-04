@@ -519,6 +519,13 @@ function pickActiveVertical(orgData, memberVerticals, savedV){
   if (memberVerticals && memberVerticals.length) return pool[0];
   return (orgData && orgData.vertical) || pool[0] || "theatre";
 }
+// Keep a category only if the (new) department's list has it; else its first category.
+// Used when the department changes mid-add so an item never saves with another
+// department's category.
+function validCategory(cat, cats){
+  const list = cats || [];
+  return list.some(c => c.id === cat) ? cat : ((list[0] && list[0].id) || "other");
+}
 // END_ACTIVE_PROGRAM_HELPERS
 function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function lsSet(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
@@ -1088,6 +1095,13 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
   const [addingBatch, setAddingBatch] = useState(false);
   const [scanMode, setScanMode] = useState("single"); // "single" | "batch" — chosen before the photo
   const fileRef = useRef();
+  // Department switched in the "Saving to" card → CATS was rebuilt for it; drop any
+  // category (single + batch rows) that the new department doesn't have.
+  const sheetVertical = ctx && ctx.activeVertical;
+  useEffect(() => {
+    setF(p => { const c = validCategory(p.category, CATS); return c === p.category ? p : {...p, category:c}; });
+    setBatchItems(p => p.map(r => { const c = validCategory(r.category, CATS); return c === r.category ? r : {...r, category:c}; }));
+  }, [sheetVertical]);
   const upd = (k,v) => setF(p=>({...p,[k]:v}));
 
   // AI Scan (BinTrove): batch mode — identify EACH item in the photo. One item -> prefill the
@@ -1143,7 +1157,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
     let last=null;
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
-      const row = { org_id:userId, name:r.name.trim(), category:r.category, condition:r.condition,
+      const row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
         qty:parseInt(r.qty,10)||1, avail:"In Stock", mkt:"Not Listed",
         purchase_cost:(r.est_value===""||r.est_value==null)?null:Number(r.est_value),
         img:batchImg, images:batchImg?[batchImg]:[] };
@@ -1176,7 +1190,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
   const save = async () => {
     if(!f.name.trim()) return;
     setSaving(true);
-    const row = {...f, org_id:userId};
+    const row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
     if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical; // active department (RLS-checked)
     const {data,error} = await SB.from("items").insert(row).select().single();
     if(!error && data) { onAdded(data); onClose(); }
