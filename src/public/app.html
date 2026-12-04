@@ -473,6 +473,63 @@ function buildCats(vertical){
   CATS = [...base, ...custom];
   CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
 }
+// ── Active program / department selection ─────────────────────────────────
+// MIRRORS src/core/app-root.jsx (the website) so the phone app writes to the SAME school
+// and department the user picked on the web. Same origin ⇒ same localStorage keys:
+//   t4u_active_program            — the active org id
+//   t4u_active_vertical_<orgId>   — the active department within that org
+// Previously this app ran org_members.select().single(), which errors when a user has
+// 2+ memberships and silently fell back to the org whose id === user.id (wrong school).
+// Pure functions (no SB / DOM) — unit-tested by src/core/app-html-active-org.test.js.
+// Department display names (from src/lib/verticals.js — resync if that changes)
+const VLABELS_M = {theatre:"Theatre", music:"Music", dance:"Dance", art:"Visual Art", booster:"Organization", home:"Home"};
+// BEGIN_ACTIVE_PROGRAM_HELPERS
+function pickActiveProgram(ownedOrgs, memberRows, savedId, userId){
+  // Owned entries (owner_id) take precedence over a membership on the same org.
+  const list = (ownedOrgs || []).map(o => ({ org_id: o.id, role: null, vertical: null, orgs: o, _own: true }));
+  for (const m of (memberRows || [])) {
+    if (!list.some(e => e.org_id === m.org_id)) list.push(m);
+  }
+  const firstReal = (memberRows && memberRows.length) ? memberRows[0] : null;
+  const def = firstReal
+    ? (list.find(e => e.org_id === firstReal.org_id) || list[0] || null)
+    : (list[0] || null);
+  const active = list.find(e => e.org_id === savedId) || def;
+  const isOwned = !!(active && active._own);
+  const realMembership = (active && !isOwned) ? active : null;
+  const targetOrgId = active ? active.org_id : userId;
+  // Department scoping — mirrors items RLS (is_org_member_for_vertical).
+  const rowsForActive = (memberRows || []).filter(m => m.org_id === targetOrgId);
+  const siteWide = isOwned || rowsForActive.some(m => !m.vertical);
+  const memberVerticals = (realMembership && !siteWide)
+    ? [...new Set(rowsForActive.map(m => m.vertical).filter(Boolean))]
+    : null;
+  return { list, active, targetOrgId, memberRole: realMembership ? realMembership.role : null,
+           isMember: !!realMembership, memberVerticals };
+}
+function accessibleVerticals(orgData, memberVerticals){
+  const enabled = (orgData && orgData.verticals_enabled && orgData.verticals_enabled.length)
+    ? orgData.verticals_enabled : [(orgData && orgData.vertical) || "theatre"];
+  const pool = (memberVerticals && memberVerticals.length) ? enabled.filter(v => memberVerticals.includes(v)) : enabled;
+  return pool.length ? pool : enabled;
+}
+function pickActiveVertical(orgData, memberVerticals, savedV){
+  const pool = accessibleVerticals(orgData, memberVerticals);
+  if (pool.includes(savedV)) return savedV;
+  if (memberVerticals && memberVerticals.length) return pool[0];
+  return (orgData && orgData.vertical) || pool[0] || "theatre";
+}
+// Keep a category only if the (new) department's list has it; else its first category.
+// Used when the department changes mid-add so an item never saves with another
+// department's category.
+function validCategory(cat, cats){
+  const list = cats || [];
+  return list.some(c => c.id === cat) ? cat : ((list[0] && list[0].id) || "other");
+}
+// END_ACTIVE_PROGRAM_HELPERS
+function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
+function lsSet(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
+
 const CONDS = ["New","Excellent","Good","Fair","Poor","For Parts"];
 let SCAN_ENABLED = true; // photo-scan tool availability (all brands); set from org.scan_enabled on login
 const AVAIL = ["In Stock","In Use","Checked Out","Being Repaired","Lost","Retired"];
@@ -1005,7 +1062,27 @@ function LocationPicker({value, onChange, userId}) {
   );
 }
 
-function AddSheet({onClose, onAdded, userId, plan}) {
+// "Adding to: <school> · <department>" — always visible where items are created, with a
+// switcher when the user has more than one school/program or department.
+function ProgramPicker({ctx, readOnly, label="Saving to"}){
+  if(!ctx || !ctx.org || IS_BINTROVE) return null;
+  const {org, programs=[], activeVertical, deptChoices=[], switchProgram, switchVertical} = ctx;
+  const sel = {width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid var(--border)",background:"var(--surface)",color:"var(--text)",fontSize:14,fontFamily:"inherit",marginTop:6};
+  const vLabel = v => VLABELS_M[v] || (v ? v.charAt(0).toUpperCase()+v.slice(1) : "");
+  return h("div",{className:"program-picker",style:{padding:"10px 12px",marginBottom:14,borderRadius:10,background:"rgba(212,168,67,.08)",border:"1px solid rgba(212,168,67,.25)"}},
+    h("div",{style:{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,color:"var(--muted)"}},label),
+    (programs.length>=2 && !readOnly)
+      ? h("select",{value:org.id,onChange:e=>switchProgram(e.target.value),style:sel,"aria-label":"School / program"},
+          programs.map(p=>h("option",{key:p.id,value:p.id},p.name)))
+      : h("div",{style:{fontWeight:700,fontSize:15,marginTop:4}},org.name||"Your Program"),
+    (deptChoices.length>=2 && !readOnly)
+      ? h("select",{value:activeVertical||"",onChange:e=>switchVertical(e.target.value),style:sel,"aria-label":"Department"},
+          deptChoices.map(v=>h("option",{key:v,value:v},vLabel(v))))
+      : (activeVertical ? h("div",{style:{fontSize:13,color:"var(--muted)",marginTop:2}},vLabel(activeVertical)) : null)
+  );
+}
+
+function AddSheet({onClose, onAdded, userId, plan, ctx}) {
   const [step, setStep] = useState("photo"); // photo | details
   const [f, setF] = useState({name:"",category:CATS[0].id,condition:"Good",size:"N/A",qty:1,location:"",notes:"",mkt:"Not Listed",rent:0,sale:0,avail:"In Stock",tags:[],img:null,images:[]});
   const [saving, setSaving] = useState(false);
@@ -1018,6 +1095,13 @@ function AddSheet({onClose, onAdded, userId, plan}) {
   const [addingBatch, setAddingBatch] = useState(false);
   const [scanMode, setScanMode] = useState("single"); // "single" | "batch" — chosen before the photo
   const fileRef = useRef();
+  // Department switched in the "Saving to" card → CATS was rebuilt for it; drop any
+  // category (single + batch rows) that the new department doesn't have.
+  const sheetVertical = ctx && ctx.activeVertical;
+  useEffect(() => {
+    setF(p => { const c = validCategory(p.category, CATS); return c === p.category ? p : {...p, category:c}; });
+    setBatchItems(p => p.map(r => { const c = validCategory(r.category, CATS); return c === r.category ? r : {...r, category:c}; }));
+  }, [sheetVertical]);
   const upd = (k,v) => setF(p=>({...p,[k]:v}));
 
   // AI Scan (BinTrove): batch mode — identify EACH item in the photo. One item -> prefill the
@@ -1073,10 +1157,11 @@ function AddSheet({onClose, onAdded, userId, plan}) {
     let last=null;
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
-      const row = { org_id:userId, name:r.name.trim(), category:r.category, condition:r.condition,
+      const row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
         qty:parseInt(r.qty,10)||1, avail:"In Stock", mkt:"Not Listed",
         purchase_cost:(r.est_value===""||r.est_value==null)?null:Number(r.est_value),
         img:batchImg, images:batchImg?[batchImg]:[] };
+      if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
       const {data} = await SB.from("items").insert(row).select().single();
       if(data) last=data;
     }
@@ -1105,7 +1190,8 @@ function AddSheet({onClose, onAdded, userId, plan}) {
   const save = async () => {
     if(!f.name.trim()) return;
     setSaving(true);
-    const row = {...f, org_id:userId};
+    const row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
+    if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical; // active department (RLS-checked)
     const {data,error} = await SB.from("items").insert(row).select().single();
     if(!error && data) { onAdded(data); onClose(); }
     setSaving(false);
@@ -1119,6 +1205,7 @@ function AddSheet({onClose, onAdded, userId, plan}) {
         h("button",{style:{background:"none",border:"none",color:"var(--muted)",cursor:"pointer"},onClick:onClose},Ic.x(22))
       ),
       h("div",{className:"sheet-bd"},
+        h(ProgramPicker,{ctx}),
         h("p",{style:{fontSize:14,color:"var(--muted)",marginBottom:20,lineHeight:1.6}},
           SCAN_ENABLED
             ? "Scan one item, or scan several at once (a shelf or rack) — the details fill in for you to review before anything is saved."
@@ -1159,6 +1246,7 @@ function AddSheet({onClose, onAdded, userId, plan}) {
         h("button",{style:{background:"none",border:"none",color:"var(--muted)",cursor:"pointer"},onClick:()=>setStep("photo")},Ic.back(22))
       ),
       h("div",{className:"sheet-bd"},
+        h(ProgramPicker,{ctx,readOnly:true}),
         h("div",{style:{display:"flex",gap:12,marginBottom:14,alignItems:"flex-start"}},
           batchImg?h("img",{src:batchImg,alt:"",style:{width:72,height:72,objectFit:"cover",borderRadius:10,flexShrink:0}}):null,
           h("div",{style:{fontSize:13,color:"#0A5450"}},
@@ -1194,6 +1282,7 @@ function AddSheet({onClose, onAdded, userId, plan}) {
         h("button",{style:{background:"none",border:"none",color:"var(--muted)",cursor:"pointer"},onClick:()=>setStep("photo")},Ic.back(22))
       ),
       h("div",{className:"sheet-bd"},
+        h(ProgramPicker,{ctx,readOnly:true}),
         IS_BINTROVE && scanInfo ? h("div",{style:{background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:8,padding:"10px 12px",fontSize:12.5,color:"#0A5450",marginBottom:12}},"✨ Filled in from your photo ("+scanInfo.confidence+" confidence). Check everything and edit before saving — the value is an estimate."+(scanInfo.limit!=null?" · "+Math.max(0,scanInfo.limit-scanInfo.used)+" scans left.":"")) : null,
         IS_BINTROVE && scanErr ? h("div",{style:{background:"#fff4f4",border:"1px solid #e0a0a0",borderRadius:8,padding:"10px 12px",fontSize:12.5,color:"#8a2a2a",marginBottom:12}},scanErr) : null,
         h(PhotoGallery,{imgs:imgsOf(f),max:maxImg,uploading,onAdd:handleMorePhoto,onRemove:removeImage,onCover:makeCover,onCaptureFile:async file=>{ if(!file) return false; const url=await uploadPhoto(file,userId); if(!url) return false; setF(p=>{const cur=imgsOf(p); if(cur.length>=maxImg) return p; const next=[...cur,url]; return {...p,images:next,img:next[0]};}); return true; }}),
@@ -2085,13 +2174,15 @@ function CategoriesManager({ org, userId }) {
   );
 }
 
-function ProfileTab({user, org, onSignOut}) {
+function ProfileTab({user, org, onSignOut, ctx}) {
   const [f, setF]     = useState(org||{});
   const [saved, setSaved] = useState(false);
   const upd = (k,v)=>setF(p=>({...p,[k]:v}));
 
   const save = async ()=>{
-    await SB.from("orgs").update(f).eq("id",user.id);
+    // Save only the editable fields, to the ACTIVE org (was: whole org object → org id === user.id,
+    // i.e. possibly a different school than the one shown).
+    await SB.from("orgs").update({name:f.name, location:f.location, email:f.email}).eq("id",org?.id||user.id);
     setSaved(true); setTimeout(()=>setSaved(false),2000);
   };
 
@@ -2104,6 +2195,7 @@ function ProfileTab({user, org, onSignOut}) {
         h("div",{style:{fontSize:13,color:"var(--muted)",marginTop:3}},user?.email),
         org?.plan&&h("div",{style:{display:"inline-block",marginTop:8,padding:"3px 12px",background:"rgba(212,168,67,.15)",color:"var(--gold)",borderRadius:12,fontSize:12,fontWeight:700,textTransform:"uppercase",letterSpacing:.5}},org.plan," plan")
       ),
+      (ctx && ((ctx.programs||[]).length>=2 || (ctx.deptChoices||[]).length>=2)) ? h(ProgramPicker,{ctx,label:"Active school / program"}) : null,
       h("div",{className:"card card-p",style:{marginBottom:16}},
         h("div",{style:{fontSize:12,fontWeight:700,textTransform:"uppercase",letterSpacing:1,color:"var(--muted)",marginBottom:14}},"Organization"),
         h("div",{className:"fg"},h("label",{className:"fl"},"Name"),h("input",{className:"fi",value:f.name||"",onChange:e=>upd("name",e.target.value)})),
@@ -2336,6 +2428,8 @@ function App() {
   const [addOpen, setAddOpen]   = useState(false);
   const [online, setOnline]     = useState(navigator.onLine);
   const [toast, showT]          = useToast();
+  const [programs, setPrograms] = useState([]);   // [{id,name}] — every school/program this user can work in
+  const [activeVertical, setActiveVertical] = useState(null);
 
   // Online/offline detection
   useEffect(()=>{
@@ -2361,22 +2455,33 @@ function App() {
     if(!user) return;
     (async()=>{
       setLoading(true);
-      // Check if user is a team member of another org
-      const{data:memberData}=await SB.from("org_members")
-        .select("org_id,role")
-        .eq("user_id",user.id)
-        .single();
-      const targetOrgId = memberData ? memberData.org_id : user.id;
-      const memberRole  = memberData ? memberData.role   : null;
-      const{data:orgData}=await SB.from("orgs").select("*").eq("id",targetOrgId).single();
+      // Every program this user can work in: owned orgs (owner_id) + ALL memberships.
+      // Same rules + same saved choice (t4u_active_program) as the website, so the phone
+      // writes to the school the user picked on the web. (Was .single() → wrong school
+      // for anyone with 2+ memberships.)
+      const{data:memberRows}=await SB.from("org_members")
+        .select("org_id,role,vertical,orgs(id,name)")
+        .eq("user_id",user.id);
+      const{data:ownedOrgs}=IS_BINTROVE ? {data:[]} : await SB.from("orgs").select("id,name").eq("owner_id",user.id);
+      const pick = pickActiveProgram(ownedOrgs, memberRows, lsGet("t4u_active_program"), user.id);
+      setPrograms(pick.list.map(e=>({id:e.org_id, name:(e.orgs&&e.orgs.name)||"Program"})));
+      const targetOrgId = pick.targetOrgId;
+      const memberRole  = pick.memberRole;
+      const{data:orgRow}=await SB.from("orgs").select("*").eq("id",targetOrgId).single();
+      // Same guard as the website: an org that merely shares the user's id but was handed
+      // to another owner is not theirs.
+      const orgData = (!pick.active && orgRow && orgRow.owner_id && orgRow.owner_id !== user.id) ? null : orgRow;
       if(orgData){
-        setOrg({...orgData, _memberRole:memberRole});
+        const av = IS_BINTROVE ? "home"
+          : pickActiveVertical(orgData, pick.memberVerticals, lsGet("t4u_active_vertical_"+targetOrgId));
+        setActiveVertical(av);
+        setOrg({...orgData, _memberRole:memberRole, _isMember:pick.isMember, _memberVerticals:pick.memberVerticals});
         SCAN_ENABLED = orgData.scan_enabled !== false; // photo-scan tool on unless disabled in Settings
-        // Build the category list from the org's department, its custom categories, and any renames.
+        // Build the category list from the ACTIVE department, its custom categories, and any renames.
         CAT_LABELS_M = orgData.category_labels || {};
         const{data:catRows}=await SB.from("org_categories").select("id,vertical,label").eq("org_id",targetOrgId);
         CUSTOM_CATS_M = catRows || [];
-        buildCats(orgData.vertical);
+        buildCats(av);
       }
       const{data:itemData}=await SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}).limit(300);
       if(itemData) setItems(itemData);
@@ -2413,6 +2518,11 @@ function App() {
   },[]);
 
   const signOut = async()=>{await SB.auth.signOut();setUser(null);};
+  // Switch school/program — same key + full reload as the website's switcher.
+  const switchProgram = id => { if(!id || id===org?.id) return; lsSet("t4u_active_program", id); window.location.reload(); };
+  const switchVertical = v => { if(!org?.id || !v) return; lsSet("t4u_active_vertical_"+org.id, v); setActiveVertical(v); buildCats(v); };
+  const deptChoices = (org && !IS_BINTROVE) ? accessibleVerticals(org, org._memberVerticals) : [];
+  const ctx = {org, programs, activeVertical, deptChoices, switchProgram, switchVertical};
 
   if(!authChk) return h("div",{style:{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",flexDirection:"column",gap:16}},
     h("div",{style:{fontSize:52}},"🎭"),
@@ -2460,7 +2570,7 @@ function App() {
       tab==="inventory" && h(InventoryTab,{items,onViewItem:handleViewItem,onAddItem:()=>setAddOpen(true),userId:org?.id||user.id,org,flash:showT,onItemSync:handleItemSync}),
       tab==="funding"   && h(FundingMobileTab,{userId:org?.id||user.id}),
       tab==="points"    && h(PointsTab,{userId:org?.id||user?.id,pointBalance,setPointBalance}),
-      tab==="profile"   && h(ProfileTab,{user,org,onSignOut:signOut})
+      tab==="profile"   && h(ProfileTab,{user,org,onSignOut:signOut,ctx})
     ),
     // Bottom nav
     !viewItem && h("div",{className:"bnav"},
@@ -2472,7 +2582,7 @@ function App() {
     // FAB — only on home and inventory
     !viewItem && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && h("button",{className:"fab",onClick:()=>setAddOpen(true)},Ic.plus(26)),
     // Add sheet
-    addOpen && h(AddSheet,{onClose:()=>setAddOpen(false),onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free"})
+    addOpen && h(AddSheet,{onClose:()=>setAddOpen(false),onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx})
   );
 }
 
