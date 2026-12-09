@@ -972,7 +972,7 @@ function recallBin(orgId, store){
 function pickDefaultBin(bins, presetId, rememberedId){
   var list = Array.isArray(bins) ? bins : [];
   var has = function(id){ return !!id && list.some(function(b){ return b && String(b.id) === String(id); }); };
-  if(presetId && (has(presetId) || !list.length)) return String(presetId);
+  if(has(presetId)) return String(presetId); // only the household's own loaded bins
   if(has(rememberedId)) return String(rememberedId);
   return "";
 }
