@@ -88,7 +88,7 @@ describe("phone app wiring (app.html)", () => {
     expect(n).toBe(2); // single save + several-items save
   });
   it("new bins made on the phone are tagged home (so the website lists them)", () => {
-    expect(html).toContain('insert({org_id:userId, vertical:"home", name:newName.trim()})');
+    expect(html).toContain('.insert(Object.assign({org_id:userId, vertical:"home", name:newName.trim()}, extra))');
   });
   it("school path keeps the free-text LocationPicker", () => {
     expect(html).toContain('IS_BINTROVE ? binPicker : h(LocationPicker,{value:f.location,onChange:v=>upd("location",v),userId})');
