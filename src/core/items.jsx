@@ -13,6 +13,7 @@ import { CAT, CAT_GFX, MKT, customCatsFor, getCatsMerged, itemCat } from "./inve
 import { QR } from "./qr.js";
 import { printHtml, shareImageDataUrl, IS_NATIVE_APP, nativeTakePhoto } from "./native.js";
 import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage } from "./bin-link.js";
+import { placeIcon, placePath, sortByPlacePath, allowedParents, parentPayload, placesEnabled, placeErrorMessage } from "./place-tree.js";
 
 // Render a clean label (name, id, QR, location) to a PNG data URL — used in the
 // native app so Print/Save go through the OS share sheet instead of the browser.
@@ -250,7 +251,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     if(!userId)return;
     SB.from("funding_sources").select("id,name,source_type").eq("org_id",userId).eq("vertical",vertical).eq("is_active",true).order("name")
       .then(({data})=>{ if(data) setFundSources(data); });
-    SB.from("storage_locations").select("id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
+    SB.from("storage_locations").select(IS_BINTROVE?"*":"id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
       .then(({data})=>{ if(data) setStorLocs(data); setStorLocsLoaded(true); });
   },[userId,vertical]);
 
@@ -285,21 +286,26 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   const[qfundType, setQfundType] = useState("grant");
   const[qsaving,  setQsaving]   = useState(false);
 
+  const[qlocParent,setQlocParent]=useState("");
+  const binChoices=IS_BINTROVE?sortByPlacePath(storLocs):storLocs;
+  const binParents=IS_BINTROVE&&placesEnabled(storLocs)?allowedParents("bin",storLocs):[];
   const addLocation = async()=>{
     if(!qlocName.trim()||qsaving) return;
     setQsaving(true);
+    // BinTrove: a new bin can go straight into a room or rack ("Where is it?").
+    const where=IS_BINTROVE&&placesEnabled(storLocs)&&qlocParent?parentPayload("bin",qlocParent,null,storLocs):{};
     const{data,error}=await SB.from("storage_locations").insert({
-      org_id:userId, vertical: vertical || "theatre", name:qlocName.trim(), code:qlocCode.trim()||null
-    }).select("id,name,code").single();
+      org_id:userId, vertical: vertical || "theatre", name:qlocName.trim(), code:qlocCode.trim()||null, ...where
+    }).select(IS_BINTROVE?"*":"id,name,code").single();
     setQsaving(false);
-    if(error){alert((IS_BINTROVE&&capMessage(error.message))||("Could not create location: "+error.message));return;}
+    if(error){alert((IS_BINTROVE&&(capMessage(error.message)||placeErrorMessage(error.message)))||("Could not create location: "+error.message));return;}
     if(data){
       if(IS_BINTROVE) binTouched.current=true;
       setStorLocs(p=>[...p,data]);
       upd("location_id",data.id);
       upd("location",data.name);
     }
-    setQlocName("");setQlocCode("");setQloc(false);
+    setQlocName("");setQlocCode("");setQlocParent("");setQloc(false);
   };
 
   const addFundSource = async()=>{
@@ -325,7 +331,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           <div style={{display:"flex",gap:6,alignItems:"center"}}>
             <select id="bt-which-bin" data-testid="bt-which-bin" className="fs" style={{flex:1}} value={f.location_id||""} onChange={e=>chooseBin(e.target.value)}>
               <option value="">{storLocs.length?"Not in a bin yet":"No bins yet — add one →"}</option>
-              {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
+              {binChoices.map(l=><option key={l.id} value={l.id}>{placeIcon(l)} {placePath(l,storLocs)}{l.code?" ("+l.code+")":""}</option>)}
             </select>
             <button type="button" className="btn btn-o btn-sm" style={{whiteSpace:"nowrap",flexShrink:0}}
               onClick={()=>{setQloc(v=>!v);setQfund(false);}}>+ New bin</button>
@@ -337,6 +343,12 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
                 onChange={e=>setQlocName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addLocation()}/>
               <input className="fi" style={{width:90}} placeholder="Label code" value={qlocCode}
                 onChange={e=>setQlocCode(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addLocation()}/>
+              {binParents.length>0&&(
+                <select className="fs" data-testid="bt-new-bin-where" style={{flex:"1 1 160px"}} value={qlocParent} onChange={e=>setQlocParent(e.target.value)} aria-label="Where is the new bin?">
+                  <option value="">Where is it? (optional)</option>
+                  {binParents.map(l=><option key={l.id} value={l.id}>{placeIcon(l)} {placePath(l,storLocs)}</option>)}
+                </select>
+              )}
               <button type="button" className="btn btn-g btn-sm" onClick={addLocation} disabled={!qlocName.trim()||qsaving}>{qsaving?"Saving…":"Add bin"}</button>
               <button type="button" className="btn btn-o btn-sm" onClick={()=>{setQloc(false);setQlocName("");setQlocCode("");}}>Cancel</button>
             </div>

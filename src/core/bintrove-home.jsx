@@ -52,7 +52,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
     let live = true;
     (async () => {
       try {
-        const b = await SB.from("storage_locations").select("*", { count: "exact", head: true }).eq("org_id", orgId);
+        const b = await SB.from("storage_locations").select("*", { count: "exact", head: true }).eq("org_id", orgId).or("location_type.is.null,location_type.not.in.(room,rack)"); // only bins count
         if (live) setBins(b.count ?? 0);
       } catch (e) { if (live) setBins(0); }
     })();
