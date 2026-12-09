@@ -55,6 +55,8 @@ $P -f "$SQL/20261209_storage_places.sql"
 check "select count(*) from public.storage_locations" "4" "no rows lost"
 check "select location_id from public.items where name='Drill'" "$B1" "item links untouched"
 
+check "with x as (insert into public.items(org_id,name) values ('$H1','After migration') returning 1) select count(*) from x" "1" "adding an item still works after the migration"
+fails "insert into public.items(org_id,name) select '$H1','bulk '||g from generate_series(1,40) g" "BINTROVE_CAP:items:free" "item limit still enforced after the migration"
 echo "-- caps: only bins count"
 $P -c "insert into public.storage_locations(id,org_id,name,location_type) values ('$G','$H1','Garage','room'),('$R','$H1','Rack 2','rack')"
 PASSES=$((PASSES+1)); echo "PASS  rooms/racks allowed with 3 bins on free"

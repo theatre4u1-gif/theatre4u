@@ -77,7 +77,11 @@ DECLARE v_kind text; v_plan text; v_cap int; v_count int;
 BEGIN
   SELECT kind, home_plan INTO v_kind, v_plan FROM public.orgs WHERE id = NEW.org_id;
   IF v_kind IS DISTINCT FROM 'home' THEN RETURN NEW; END IF;
-  IF TG_TABLE_NAME = 'storage_locations' AND NEW.location_type IN ('room','rack') THEN RETURN NEW; END IF;
+  -- Nested on purpose: this function also runs for items rows, which have no location_type,
+  -- and PL/pgSQL does not reliably short-circuit AND.
+  IF TG_TABLE_NAME = 'storage_locations' THEN
+    IF NEW.location_type IN ('room','rack') THEN RETURN NEW; END IF;
+  END IF;
   v_plan := COALESCE(v_plan,'free');
   IF TG_TABLE_NAME = 'items' THEN
     v_cap := CASE v_plan WHEN 'free' THEN 30 WHEN 'starter' THEN 100 WHEN 'home' THEN 300 ELSE NULL END;

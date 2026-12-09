@@ -35,7 +35,7 @@ export function BinTroveAccount({ user, org }) {
       try {
         const since = scanPeriodStart(plan, org?.plan_expires_at).toISOString();
         const [b, i, s] = await Promise.all([
-          SB.from("storage_locations").select("*", { count: "exact", head: true }).eq("org_id", orgId),
+          SB.from("storage_locations").select("*", { count: "exact", head: true }).eq("org_id", orgId).or("location_type.is.null,location_type.not.in.(room,rack)"), // only bins count (rooms/racks are unlimited)
           SB.from("items").select("*", { count: "exact", head: true }).eq("org_id", orgId),
           SB.from("ai_scan_log").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("status", "ok").gte("created_at", since),
         ]);

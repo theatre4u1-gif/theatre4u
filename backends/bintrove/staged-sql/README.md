@@ -30,4 +30,4 @@ on this branch already save `vertical='home'` explicitly, so the backfill is opt
 
 Order: apply the migration **before** merging the frontend PR (the frontend also works without it and simply hides the place features).
 Rollback: `rollback/20261209_storage_places_rollback.sql` saves every link to `_bt_places_backup_20261209` (RLS on), drops the columns and triggers, and restores the original cap rule. No rooms, bins or items are deleted.
-Test: `tests/places-test.sh` (throwaway local Postgres 16, synthetic data) — 26/26 pass.
+Test: `tests/places-test.sh` (throwaway local Postgres 16, synthetic data) — 28/28 pass, including "adding an item still works after the migration" (review finding 1).

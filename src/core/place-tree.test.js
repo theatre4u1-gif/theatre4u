@@ -105,3 +105,9 @@ for (const [label, impl] of [["website", web], ["phone app", phone]]) {
     });
   });
 }
+
+describe("plan-usage meters count only bins (rooms/racks are unlimited)", () => {
+  const BIN_ONLY = '.or("location_type.is.null,location_type.not.in.(room,rack)")';
+  it("Account page bin meter", () => { expect(read("./bintrove-account.jsx")).toContain(BIN_ONLY); });
+  it("home page bin meter", () => { expect(read("./bintrove-home.jsx")).toContain(BIN_ONLY); });
+});
