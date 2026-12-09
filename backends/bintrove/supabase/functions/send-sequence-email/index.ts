@@ -234,9 +234,15 @@ const EMAILS:Record<number,EmailDef>={
 };
 
 // ── BinTrove (home) welcome series — home-aimed copy; no Exchange/Funding/team/arts language.
-// Free = first 30 items and 3 bins; paid plans from $24/year.
+// Free = 3 bins and 30 items; paid plans from $24/year (src/core/plans.js BINTROVE_PLANS_DEF).
+// 2026-12-09 copy refresh: bin-first adding + scan-a-bin (live since PR #2, merge 49dd582).
+// Labels are optional — never a prerequisite for first value.
+// Rooms › racks › bins (PR #3) is NOT live yet. Those lines stay hidden until the edge secret
+// BINTROVE_PLACES_LIVE is set to exactly 'true' (set it only after PR #3 ships).
+const placesLive=()=>{try{return (Deno.env.get('BINTROVE_PLACES_LIVE')??'').trim()==='true';}catch{return false;}};
+const ifPlaces=(s:string)=>placesLive()?s:'';
 const HOME_PRICING=()=>gold([
-  '&#x2713; Free to start &mdash; your first <strong>30 items and 3 bins are free</strong>, no credit card',
+  '&#x2713; Free to start &mdash; your first <strong>3 bins and 30 items are free</strong>, no credit card',
   '&#x2713; When you outgrow it, plans start at <strong>$24/year</strong> for more bins and items',
   '&#x2713; Everything you add stays yours &mdash; nothing is lost',
 ]);
@@ -244,28 +250,29 @@ const HOME_EMAILS:Record<number,EmailDef>={
 0:{subject:()=>`BinTrove is live — know what's in every bin`,
   html:(B,_V,name)=>wrap(B,`
     ${p(`Hi ${name},`)}
-    ${p(`Thanks for checking out BinTrove. The idea is simple: every bin, box, and tote in your home gets a photo and a QR label, so you can find anything in seconds instead of digging through the garage.`)}
+    ${p(`Thanks for checking out BinTrove. The idea is simple: every bin, box, and tote in your home gets a list of what&#39;s inside, so you can find anything in seconds instead of digging through the garage.`)}
     ${gold([
-      '&#x1F4E6; <strong>Catalog</strong> every bin and item in one searchable place &mdash; each with its own QR code',
-      '&#x1F3F7;&#xFE0F; <strong>QR labels</strong> &mdash; stick one on a bin, scan it with your phone, see what&#39;s inside without opening it',
-      '&#x1F4CD; <strong>Locations</strong> &mdash; know which closet, shelf, or storage unit everything lives in',
-      '&#x1F50E; <strong>Search</strong> &mdash; &ldquo;where are the Christmas lights?&rdquo; &rarr; found',
-    ])}
-    ${p('Start free — your first <strong>30 items and 3 bins are free</strong>, no credit card.','font-size:14px;color:#555;')}
+      '&#x1F4E6; <strong>Bin first</strong> &mdash; pick a bin, snap what goes in it, and you always know where each thing lives',
+      '&#x1F50E; <strong>Search</strong> &mdash; &ldquo;where are the Christmas lights?&rdquo; &rarr; the exact bin',
+      '&#x1F4F1; <strong>Scan a bin</strong> &mdash; add an optional QR label, scan it with your phone, see what&#39;s inside without opening it',
+      ifPlaces('&#x1F3E0; <strong>Rooms &amp; shelves</strong> &mdash; Garage &rsaquo; Rack 2 &rsaquo; Bin 5, so you know exactly where to walk'),
+    ].filter(Boolean))}
+    ${p('Start free — your first <strong>3 bins and 30 items are free</strong>, no credit card.','font-size:14px;color:#555;')}
     ${signinBox(B)}
     ${sm("Questions before you start? Just reply — I'm here.")}
   `)},
 1:{subject:()=>`Welcome to BinTrove — you're in!`,
   html:(B,_V,name)=>wrap(B,`
     ${p(`Hi ${name},`)}
-    ${p(`You just created your BinTrove account — glad you're here. Whether it's the garage, the holiday closet, a storage unit, or a whole move, BinTrove's job is to make sure you always know what you have and where it is.`)}
-    ${p("You're on the free plan — <strong>30 items and 3 bins, free forever</strong>, no card. Here's what's waiting:")}
+    ${p(`You just created your BinTrove account — glad you're here. Whether it's the garage, the holiday closet, a storage unit, or a whole move, BinTrove's job is to make sure you always know what you have and which bin it's in.`)}
+    ${p("You're on the free plan — <strong>3 bins and 30 items, free forever</strong>, no card. Here's how it works:")}
     ${gold([
-      '&#x1F4E6; Add items — snap a photo and it becomes an item. Each one gets a QR code.',
-      '&#x1F3F7;&#xFE0F; Print QR labels for your bins — scan to see what&#39;s inside.',
-      '&#x1F4CD; Set up bins and locations so everything has a home.',
-      '&#x1F50E; Search everything you own in seconds.',
-    ])}
+      '&#x1F4E6; <strong>Start with a bin.</strong> When you add something, BinTrove asks <em>which bin?</em> first, so every item lands in the right place.',
+      '&#x1F4F8; <strong>Snap and go.</strong> A photo becomes an item. Filling a whole bin? Tap <strong>Add &amp; next item in this bin</strong> and keep going.',
+      '&#x1F50E; <strong>Find it fast.</strong> Search everything you own and see which bin it&#39;s in.',
+      '&#x1F4F1; <strong>Scan a bin</strong> (optional). Print a QR label, stick it on, and scan it with your phone to see what&#39;s inside without lifting the lid.',
+      ifPlaces('&#x1F3E0; <strong>Rooms &amp; shelves.</strong> Group bins by room and rack &mdash; Garage &rsaquo; Rack 2 &rsaquo; Bin 5 &mdash; so you know exactly where to walk.'),
+    ].filter(Boolean))}
     ${signinBox(B)}
     ${p("I'll send a few short tips over the next couple weeks — just useful things to try when you're ready.",'font-size:14px;color:#555;')}
     ${sm('Questions? Just reply — I read every one.')}
@@ -273,24 +280,28 @@ const HOME_EMAILS:Record<number,EmailDef>={
 2:{subject:()=>'Your first bin, in about 90 seconds',
   html:(B,_V,name)=>wrap(B,`
     ${p(`Hi ${name},`)}
-    ${p(`The fastest way to feel what BinTrove does is to catalog one bin. Pick the one you dig through most — holiday decorations, tools, the kids' outgrown clothes.`)}
+    ${p(`The fastest way to feel what BinTrove does is to fill one bin. Pick the one you dig through most — holiday decorations, tools, the kids' outgrown clothes.`)}
     ${parchment(`<strong style="color:#1a0f00;font-size:14px">Here's how:</strong>${ol([
-      `Sign in at <a href="${B.site}" style="color:#8b6914;font-weight:700">${B.host}</a>`,
-      'Tap <strong>My Bins &rarr; + Add</strong>',
-      'Snap photos of a few things in the bin (each becomes an item) and name the bin&#39;s location',
-      'Print the bin&#39;s <strong>QR label</strong> from the Labels tab and stick it on',
+      `Sign in at <a href="${B.site}" style="color:#8b6914;font-weight:700">${B.host}</a> and open <strong>My Bins</strong>`,
+      'Tap <strong>+ Add</strong>. Under <strong>Which bin?</strong> choose <strong>+ New bin</strong> and name it (&ldquo;Holiday lights,&rdquo; &ldquo;Camping gear&rdquo;)',
+      'Snap a photo of the first thing in the bin and save it',
+      'Tap <strong>Add &amp; next item in this bin</strong> for the rest &mdash; BinTrove stays on the same bin',
     ])}`)}
-    ${p('Now scan that label with your phone — there&#39;s everything inside, without lifting the lid.','font-size:14px;color:#555;')}
+    ${p('That&#39;s it. Tap the bin in My Bins and there&#39;s everything inside, without lifting the lid.','font-size:14px;color:#555;')}
+    ${parchment('<strong style="color:#1a0f00;font-size:14px">Optional:</strong> print the bin&#39;s QR label from <strong>Bin Labels</strong> (plain paper works) and stick it on. Scan it with your phone camera to see what&#39;s inside &mdash; and add more to that bin right from the scan.')}
+    ${ifPlaces(p('Got a lot of bins? Put them in rooms and on racks (&ldquo;Garage &rsaquo; Rack 2&rdquo;) on the website so you know exactly which shelf to walk to.','font-size:14px;color:#555;'))}
     ${sm('Start with whatever has been hardest to find.')}
   `)},
 3:{subject:()=>'Everything BinTrove can do',
   html:(B,_V,name)=>wrap(B,`
     ${p(`Hi ${name},`)}
     ${p(`A few days in — here's the full picture.`)}
-    ${stripe('&#x1F4E6; Catalog','Every item in one searchable place, each with a QR code. Filter by category, condition, or location.')}
-    ${stripe('&#x1F3F7;&#xFE0F; QR labels','Print from any home printer on plain paper or Avery sticker sheets, or use a Brother label maker. Scan any bin to see its contents.')}
-    ${stripe('&#x1F4CD; Bins &amp; locations','Closet, garage, attic, storage unit — know where everything lives.')}
-    ${stripe('&#x1F50E; Search','Find anything you own instantly.')}
+    ${stripe('&#x1F4E6; Bin-first adding','Pick the bin, then snap what goes in it. Every item knows which bin it lives in, and <strong>Add &amp; next item in this bin</strong> makes filling a bin quick.')}
+    ${stripe('&#x1F4F1; Scan a bin, see inside','Optional QR labels print on plain paper or Avery sticker sheets, or use a Brother label maker. Scan a bin with your phone and its contents come right up.')}
+    ${placesLive()
+      ? stripe('&#x1F3E0; Rooms, racks &amp; bins','Garage &rsaquo; Rack 2 &rsaquo; Bin 5. Group bins by room and shelf, and scan a room or rack to see everything in it. Rooms and racks don&#39;t count toward your bin limit.')
+      : stripe('&#x1F4CD; Every bin in its place','Name bins for where they live &mdash; &ldquo;Garage Shelf A,&rdquo; &ldquo;Hall closet&rdquo; &mdash; and know where to walk.')}
+    ${stripe('&#x1F50E; Search','Find anything you own instantly, and see which bin it&#39;s in.')}
     ${stripe('&#x1F4CA; Reports','A full list of everything you own, with a CSV export — great for insurance or a home inventory.')}
     ${HOME_PRICING()}
   `)},
@@ -299,9 +310,11 @@ const HOME_EMAILS:Record<number,EmailDef>={
     ${p(`Hi ${name},`)}
     ${p(`If a move is anywhere on your horizon, this is where BinTrove earns its keep.`)}
     ${ul([
-      '<strong>Packing:</strong> snap each box, give it a QR label — an instant manifest, no Sharpie scrawl.',
-      '<strong>The move:</strong> set each box&#39;s location to its destination room (&ldquo;Kitchen,&rdquo; &ldquo;Primary bed&rdquo;).',
-      '<strong>Unpacking:</strong> scan a box to see what&#39;s inside before you cut the tape; unpack by priority.',
+      '<strong>Packing:</strong> make each box a bin, then snap what goes in it with <strong>Add &amp; next item in this bin</strong> &mdash; an instant manifest, no Sharpie scrawl.',
+      placesLive()
+        ? '<strong>The move:</strong> put each box in its destination room (&ldquo;Kitchen,&rdquo; &ldquo;Primary bed&rdquo;) so you can see a whole room&#39;s boxes at once.'
+        : '<strong>The move:</strong> name each box for its destination room (&ldquo;Kitchen 1,&rdquo; &ldquo;Primary bed 3&rdquo;).',
+      '<strong>Unpacking:</strong> scan a box&#39;s label to see what&#39;s inside before you cut the tape; unpack by priority.',
     ])}
     ${cta(B,'Start your move list →')}
     ${sm('Even a few labeled boxes will save you a frustrating afternoon on the other end.')}
@@ -309,20 +322,22 @@ const HOME_EMAILS:Record<number,EmailDef>={
 5:{subject:()=>'Never buy a second box of ornaments again',
   html:(B,_V,name)=>wrap(B,`
     ${p(`Hi ${name},`)}
-    ${p(`The stuff that comes out once a year is exactly the stuff we forget we own. A few labeled holiday bins means:`)}
+    ${p(`The stuff that comes out once a year is exactly the stuff we forget we own. A few holiday bins in BinTrove means:`)}
     ${ul([
       'You find the lights, the ornaments, and the wrap in minutes, not an afternoon.',
       'You stop re-buying things you already have in a bin somewhere.',
-      "When the season's over, everything goes back labeled.",
+      "When the season's over, everything goes back in the bin it came from.",
     ])}
-    ${parchment('<strong style="color:#1a0f00;font-size:14px">Tip:</strong> make a bin location called &ldquo;Holiday — Garage Shelf A,&rdquo; tag each bin, done.')}
+    ${parchment(placesLive()
+      ? '<strong style="color:#1a0f00;font-size:14px">Tip:</strong> make a rack called &ldquo;Garage &rsaquo; Holiday shelf,&rdquo; put your holiday bins on it, then fill each bin with <strong>Add &amp; next item in this bin</strong>.'
+      : '<strong style="color:#1a0f00;font-size:14px">Tip:</strong> make a bin called &ldquo;Holiday &mdash; Garage Shelf A&rdquo; and fill it with <strong>Add &amp; next item in this bin</strong>. Done.')}
     ${cta(B,'Set up your holiday bins →')}
   `)},
 6:{subject:()=>"A home inventory you'll be glad you have",
   html:(B,_V,name,org)=>wrap(B,`
     ${p(`Hi ${name},`)}
-    ${p(`Once your bins are in BinTrove, you've quietly built something valuable: a complete, photographed record of what you own.`)}
-    ${stripe('For insurance','If anything is ever lost, stolen, or damaged, you have photos, locations, and a list — exportable to CSV in seconds.')}
+    ${p(`Once your bins are in BinTrove, you've quietly built something valuable: a complete, photographed record of what you own and where it is.`)}
+    ${stripe('For insurance','If anything is ever lost, stolen, or damaged, you have photos, which bin it was in, and a list — exportable to CSV in seconds.')}
     ${stripe('For peace of mind',"No more &ldquo;do we already have one of these?&rdquo;")}
     ${stripe('For downsizing or an estate','Everything documented in one place.')}
     ${HOME_PRICING()}
@@ -467,22 +482,22 @@ const HOME_TIPS:Tip[]=[
       ${p(`You've started — now the payoff comes from getting a few more bins in. The <strong>Add from photos</strong> tool turns a batch of pictures into items fast.`)}
       ${ul([
         'Snap a shelf or an open bin — each thing becomes an item',
-        'Name it and set its location later, in bulk',
+        'Choose the bin first, then tap <strong>Add &amp; next item in this bin</strong>',
         'Pick the bin you dig through most and start there',
       ])}
       ${cta(B,'Add more to your bins →')}`)},
   {id:'h_bins',score:(u)=>u.bins<3&&u.items>=3?55:10,
-    subject:()=>'Give every bin a location',
+    subject:()=>'Put every item in a bin',
     html:(B,_V,name)=>wrap(B,`
       ${p(`Hi ${name},`)}
-      ${p(`A <strong>location</strong> is where things live (Garage, Attic, Hall Closet); a <strong>bin</strong> is a container in it. Once each bin has a home, "where is that?" stops being a question.`)}
-      ${parchment('<strong style="color:#1a0f00;font-size:14px">Tip:</strong> name a location like &ldquo;Garage — Shelf A&rdquo; and you&#39;ll always know which shelf to walk to.')}
-      ${cta(B,'Set up your bins →')}`)},
+      ${p(`When you add an item, BinTrove asks <strong>which bin?</strong> first. Once every item has a bin, &ldquo;where is that?&rdquo; stops being a question &mdash; search shows the bin, and the bin shows everything inside.`)}
+      ${parchment('<strong style="color:#1a0f00;font-size:14px">Tip:</strong> name a bin for where it lives, like &ldquo;Garage &mdash; Shelf A,&rdquo; and use <strong>Add &amp; next item in this bin</strong> to fill it in one go.')}
+      ${cta(B,'Fill a bin →')}`)},
   {id:'h_labels',score:(u)=>u.items>=3?45:20,
     subject:()=>'Print a QR label for every bin',
     html:(B,_V,name)=>wrap(B,`
       ${p(`Hi ${name},`)}
-      ${p(`This is where BinTrove earns its keep: stick a QR label on a bin, scan it with your phone, and see what&#39;s inside without opening it.`)}
+      ${p(`Optional, but handy: stick a QR label on a bin, scan it with your phone, and see what&#39;s inside without opening it. You can add more to that bin right from the scan.`)}
       ${ul([
         'Print from any home printer onto plain paper or Avery sticker sheets',
         'For labels that last for years, use a Brother label maker',
