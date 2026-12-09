@@ -23,11 +23,13 @@ export function recallBin(orgId, store) {
 }
 
 // Which bin should a new item start in? An explicit preset (the bin being filled, or the bin
-// the user is looking at) wins; otherwise the remembered bin — but only if it still exists.
+// the user is looking at) wins; otherwise the remembered bin. Either one only counts if it is
+// in `bins` — the household's own, already-loaded bins — so a scanned label for someone else's
+// bin or a deleted bin is never preselected. Callers must wait for bins to load first.
 export function pickDefaultBin(bins, presetId, rememberedId) {
   const list = Array.isArray(bins) ? bins : [];
   const has = (id) => !!id && list.some((b) => b && String(b.id) === String(id));
-  if (presetId && (has(presetId) || !list.length)) return String(presetId);
+  if (has(presetId)) return String(presetId);
   if (has(rememberedId)) return String(rememberedId);
   return "";
 }

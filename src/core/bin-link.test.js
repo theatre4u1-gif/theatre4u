@@ -47,8 +47,10 @@ for (const [label, impl] of [["website", web], ["phone app", phone]]) {
       expect(impl.pickDefaultBin([], null, "b-garage")).toBe("");
     });
 
-    it("pickDefaultBin: trusts a preset while bins are still loading, ignores a stale one after", () => {
-      expect(impl.pickDefaultBin([], "b-xmas", "")).toBe("b-xmas");
+    it("pickDefaultBin: a preset that isn't one of the household's loaded bins is ignored", () => {
+      expect(impl.pickDefaultBin([], "b-xmas", "")).toBe("");                 // no bins (or not loaded)
+      expect(impl.pickDefaultBin([], "b-xmas", "b-xmas")).toBe("");
+      expect(impl.pickDefaultBin(BINS, "b-other-household", "")).toBe("");
       expect(impl.pickDefaultBin(BINS, "b-gone", "b-garage")).toBe("b-garage");
     });
 

@@ -331,7 +331,8 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   };
   // BinTrove only: save, then open a fresh form for the next item in the same bin.
   const handleSaveNext=async form=>{
-    await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status:"approved"});
+    const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status:"approved"});
+    if(!saved) return; // save failed: the error was shown; keep the form and what was typed
     refetch();
     setFillBin(form.location_id||null);
     setFillMsg("Added “"+(form.name||"item")+"”. Next item for this bin:");

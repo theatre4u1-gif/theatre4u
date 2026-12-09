@@ -245,12 +245,13 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // Load active funding sources for the "charge to fund" dropdown
   const[fundSources,setFundSources]=useState([]);
   const[storLocs,setStorLocs]=useState([]);
+  const[storLocsLoaded,setStorLocsLoaded]=useState(false);
   useEffect(()=>{
     if(!userId)return;
     SB.from("funding_sources").select("id,name,source_type").eq("org_id",userId).eq("vertical",vertical).eq("is_active",true).order("name")
       .then(({data})=>{ if(data) setFundSources(data); });
     SB.from("storage_locations").select("id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
-      .then(({data})=>{ if(data) setStorLocs(data); });
+      .then(({data})=>{ if(data) setStorLocs(data); setStorLocsLoaded(true); });
   },[userId,vertical]);
 
   // ── BinTrove: "Which bin?" ──
@@ -258,12 +259,14 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // as that bin still exists. Once the user picks a bin themselves we leave their choice alone.
   const binTouched=useRef(false);
   useEffect(()=>{
-    if(!IS_BINTROVE||item||binTouched.current) return;
+    // Only once this household's bins have loaded, and only to one of them (never a scanned
+    // label for another household's bin or a deleted bin).
+    if(!IS_BINTROVE||item||binTouched.current||!storLocsLoaded) return;
     const id=pickDefaultBin(storLocs,presetBinId,recallBin(userId));
-    const bin=storLocs.find(l=>String(l.id)===id)||(id?{id,name:""}:null);
-    setF(p=>((p.location_id||"")===id&&(!bin||!bin.name||p.location===bin.name))?p:withBin(p,bin));
+    const bin=storLocs.find(l=>String(l.id)===id)||null;
+    setF(p=>((p.location_id||"")===(bin?String(bin.id):"")&&(!bin||p.location===bin.name))?p:withBin(p,bin));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[storLocs,presetBinId,userId]);
+  },[storLocs,storLocsLoaded,presetBinId,userId]);
   const chooseBin=id=>{
     binTouched.current=true;
     setF(p=>{
