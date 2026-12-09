@@ -12,6 +12,7 @@ import { resizeImg, itemShareUrl, itemShareText, fmt$ } from "./helpers.js";
 import { CAT, CAT_GFX, MKT, customCatsFor, getCatsMerged, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { printHtml, shareImageDataUrl, IS_NATIVE_APP, nativeTakePhoto } from "./native.js";
+import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage } from "./bin-link.js";
 
 // Render a clean label (name, id, QR, location) to a PNG data URL — used in the
 // native app so Print/Save go through the OS share sheet instead of the browser.
@@ -158,7 +159,7 @@ export async function uploadPhoto(file, userId) {
   } catch(e) { console.error("uploadPhoto failed:", e); return null; }
 }
 
-export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,vertical="theatre",plan="free",suggestedTags=[],scanEnabled=true,customFields=[]}){
+export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,vertical="theatre",plan="free",suggestedTags=[],scanEnabled=true,customFields=[],presetBinId=null,onSaveNext=null}){
   const vConfig = getVertical(vertical);
   // Per-vertical example text (QA-4, 2026-07-04)
   const EX_ITEM = {theatre:"Victorian Ball Gown", music:"Yamaha Trumpet", dance:"Ballet Slippers (Pair)", art:"Acrylic Paint Set", booster:"Folding Table", home:"Holiday lights"}[vertical] || "Storage Bin";
@@ -244,13 +245,36 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // Load active funding sources for the "charge to fund" dropdown
   const[fundSources,setFundSources]=useState([]);
   const[storLocs,setStorLocs]=useState([]);
+  const[storLocsLoaded,setStorLocsLoaded]=useState(false);
   useEffect(()=>{
     if(!userId)return;
     SB.from("funding_sources").select("id,name,source_type").eq("org_id",userId).eq("vertical",vertical).eq("is_active",true).order("name")
       .then(({data})=>{ if(data) setFundSources(data); });
     SB.from("storage_locations").select("id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
-      .then(({data})=>{ if(data) setStorLocs(data); });
+      .then(({data})=>{ if(data) setStorLocs(data); setStorLocsLoaded(true); });
   },[userId,vertical]);
+
+  // ── BinTrove: "Which bin?" ──
+  // A new item starts in the bin being filled (presetBinId), else the last bin used, as long
+  // as that bin still exists. Once the user picks a bin themselves we leave their choice alone.
+  const binTouched=useRef(false);
+  useEffect(()=>{
+    // Only once this household's bins have loaded, and only to one of them (never a scanned
+    // label for another household's bin or a deleted bin).
+    if(!IS_BINTROVE||item||binTouched.current||!storLocsLoaded) return;
+    const id=pickDefaultBin(storLocs,presetBinId,recallBin(userId));
+    const bin=storLocs.find(l=>String(l.id)===id)||null;
+    setF(p=>((p.location_id||"")===(bin?String(bin.id):"")&&(!bin||p.location===bin.name))?p:withBin(p,bin));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[storLocs,storLocsLoaded,presetBinId,userId]);
+  const chooseBin=id=>{
+    binTouched.current=true;
+    setF(p=>{
+      const prev=storLocs.find(l=>String(l.id)===String(p.location_id))||null;
+      const bin=storLocs.find(l=>String(l.id)===String(id))||null;
+      return withBin({...p,rack_slot:null,pin_id:null},bin,prev);
+    });
+  };
 
   // Quick-add state — inline creation of new location or funding source
   const[qloc, setQloc] = useState(false);  // showing new-location mini-form
@@ -268,8 +292,9 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       org_id:userId, vertical: vertical || "theatre", name:qlocName.trim(), code:qlocCode.trim()||null
     }).select("id,name,code").single();
     setQsaving(false);
-    if(error){alert("Could not create location: "+error.message);return;}
+    if(error){alert((IS_BINTROVE&&capMessage(error.message))||("Could not create location: "+error.message));return;}
     if(data){
+      if(IS_BINTROVE) binTouched.current=true;
       setStorLocs(p=>[...p,data]);
       upd("location_id",data.id);
       upd("location",data.name);
@@ -294,6 +319,30 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
 
   return(
     <div className="fg2">
+      {IS_BINTROVE && (
+        <div className="fg fu" style={{background:"#F3FBF9",border:"1px solid #BFE3DC",borderRadius:12,padding:"12px 14px",marginBottom:4}}>
+          <label className="fl" htmlFor="bt-which-bin">Which bin?</label>
+          <div style={{display:"flex",gap:6,alignItems:"center"}}>
+            <select id="bt-which-bin" data-testid="bt-which-bin" className="fs" style={{flex:1}} value={f.location_id||""} onChange={e=>chooseBin(e.target.value)}>
+              <option value="">{storLocs.length?"Not in a bin yet":"No bins yet — add one →"}</option>
+              {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
+            </select>
+            <button type="button" className="btn btn-o btn-sm" style={{whiteSpace:"nowrap",flexShrink:0}}
+              onClick={()=>{setQloc(v=>!v);setQfund(false);}}>+ New bin</button>
+          </div>
+          <div style={{fontSize:11.5,color:"var(--muted)",marginTop:6}}>Items in a bin show up when you scan that bin's label.</div>
+          {qloc&&(
+            <div style={{marginTop:8,display:"flex",gap:6,flexWrap:"wrap"}}>
+              <input className="fi" style={{flex:"1 1 160px"}} placeholder={"Bin name (e.g. "+EX_LOC+")"} value={qlocName} autoFocus
+                onChange={e=>setQlocName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addLocation()}/>
+              <input className="fi" style={{width:90}} placeholder="Label code" value={qlocCode}
+                onChange={e=>setQlocCode(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addLocation()}/>
+              <button type="button" className="btn btn-g btn-sm" onClick={addLocation} disabled={!qlocName.trim()||qsaving}>{qsaving?"Saving…":"Add bin"}</button>
+              <button type="button" className="btn btn-o btn-sm" onClick={()=>{setQloc(false);setQlocName("");setQlocCode("");}}>Cancel</button>
+            </div>
+          )}
+        </div>
+      )}
       {IS_BINTROVE && !item && userId && scanEnabled && !scanInfo && (
         <div className="fg fu" style={{background:"linear-gradient(135deg,#0F6E6B,#0A5450)",borderRadius:14,padding:"18px 16px",textAlign:"center",color:"#fff",marginBottom:6}}>
           <div style={{fontSize:15.5,fontWeight:800,marginBottom:4}}>Add your first item the easy way</div>
@@ -317,10 +366,10 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       <div className="fg fu"><label className="fl">Item Name *</label><input className="fi" value={f.name} onChange={e=>upd("name",e.target.value)} placeholder={"e.g. "+EX_ITEM} autoFocus/></div>
       <div className="fg"><label className="fl">Category</label><select className="fs" value={f.category} onChange={e=>upd("category",e.target.value)}>{vCATS.map(c=><option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}</select></div>
       <div className="fg"><label className="fl">Condition</label><select className="fs" value={f.condition} onChange={e=>upd("condition",e.target.value)}>{vCONDS.map(c=><option key={c}>{c}</option>)}</select></div>
-      <div className="fg"><label className="fl">Size</label>
+      {!IS_BINTROVE && <div className="fg"><label className="fl">Size</label>
         <input className="fi" list="t4u-size-opts" value={f.size||""} onChange={e=>upd("size",e.target.value)} placeholder="e.g. M, 6, 42 Long, 44 Waist"/>
         <datalist id="t4u-size-opts">{vSIZES.map(s=><option key={s} value={s}/>)}</datalist>
-      </div>
+      </div>}
       {customFields.length>0 && customFields.map(cf=>(
         <div className="fg" key={cf.label}>
           <label className="fl">{cf.label}</label>
@@ -332,6 +381,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
         <div className="fg"><label className="fl">Low-stock alert at <span style={{fontWeight:400,textTransform:"none",letterSpacing:0,fontSize:10,color:"var(--muted)"}}>(0 = off)</span></label><input className="fi" type="number" min="0" step="1" placeholder="0" value={f.low_stock_threshold||""} onChange={e=>upd("low_stock_threshold",parseInt(e.target.value)||0)}/></div>
       )}
       <div className="fg"><label className="fl">Availability</label><select className="fs" value={f.avail} onChange={e=>upd("avail",e.target.value)}>{vAVAIL.map(a=><option key={a}>{a}</option>)}</select></div>
+      {!IS_BINTROVE && <>
       <div className="fg"><label className="fl">Location</label><input className="fi" value={f.location} onChange={e=>upd("location",e.target.value)} placeholder={"e.g. "+EX_LOC}/></div>
       <div className="fg fu">
         <label className="fl">Storage Location</label>
@@ -417,6 +467,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           </div>
         )}
       </div>
+      </>}
       <div className="fg fu sdiv">
         <div className="slbl">📷 {maxImg>1?"Photos":"Photo"} {maxImg>1&&<span style={{fontWeight:400,textTransform:"none",letterSpacing:0,fontSize:10,color:"var(--muted)"}}>({imgsOf(f).length}/{maxImg})</span>}</div>
         {userId && scanEnabled && (
@@ -560,9 +611,17 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       <button type="button" className="btn btn-g"
         disabled={!f.name.trim()||upl||svng}
         style={{opacity:!f.name.trim()||upl||svng?0.45:1}}
-        onClick={async()=>{if(!f.name.trim()||svng)return;setSvng(true);try{await onSave(f);}finally{setSvng(false);}}}>
+        onClick={async()=>{if(!f.name.trim()||svng)return;setSvng(true);try{if(IS_BINTROVE&&!item)rememberBin(userId,f.location_id);await onSave(f);}finally{setSvng(false);}}}>
         {upl?"Uploading…":svng?"Saving…":item?"Save Changes":"Add Item"}
       </button>
+      {IS_BINTROVE && !item && onSaveNext && f.location_id && (
+        <button type="button" className="btn btn-g" data-testid="bt-save-next"
+          disabled={!f.name.trim()||upl||svng}
+          style={{opacity:!f.name.trim()||upl||svng?0.45:1}}
+          onClick={async()=>{if(!f.name.trim()||svng)return;setSvng(true);try{rememberBin(userId,f.location_id);await onSaveNext(f);}finally{setSvng(false);}}}>
+          Add &amp; next item in this bin
+        </button>
+      )}
     </div>
 
     </div>

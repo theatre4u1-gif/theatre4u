@@ -890,6 +890,7 @@ function ItemDetail({item, onBack, onEdited, onDeleted, userId, plan}) {
 // ── EDIT SHEET
 // ── ══════════════════════════════════════════
 function EditSheet({item, onClose, onSaved, userId, plan}) {
+  const [bins, setBins] = useBins(userId, IS_BINTROVE);
   const [f, setF] = useState({...item});
   const [saving, setSaving] = useState(false);
   const [uploading, setUpl] = useState(false);
@@ -931,7 +932,9 @@ function EditSheet({item, onClose, onSaved, userId, plan}) {
         // Photos (gallery — cover first)
         h(PhotoGallery,{imgs:imgsOf(f),max:maxImg,uploading,onAdd:handlePhoto,onRemove:removeImage,onCover:makeCover,onCaptureFile:async file=>{ if(!file) return false; const url=await uploadPhoto(file,userId); if(!url) return false; setF(p=>{const cur=imgsOf(p); if(cur.length>=maxImg) return p; const next=[...cur,url]; return {...p,images:next,img:next[0]};}); return true; }}),
         h("div",{className:"fg"},h("label",{className:"fl"},"Name"),h("input",{className:"fi",value:f.name||"",onChange:e=>upd("name",e.target.value)})),
-        h("div",{className:"fg"},h("label",{className:"fl"},"Location"),h("input",{className:"fi",value:f.location||"",onChange:e=>upd("location",e.target.value),placeholder:IS_BINTROVE?"e.g. Garage Shelf A":"e.g. Costume Closet A"})),
+        IS_BINTROVE
+          ? h(BinPicker,{bins,setBins,binId:f.location_id||"",userId,onChoose:bin=>setF(p=>withBin(p,bin,bins.find(b=>String(b.id)===String(p.location_id))||null))})
+          : h("div",{className:"fg"},h("label",{className:"fl"},"Location"),h("input",{className:"fi",value:f.location||"",onChange:e=>upd("location",e.target.value),placeholder:IS_BINTROVE?"e.g. Garage Shelf A":"e.g. Costume Closet A"})),
         h("div",{className:"fg"},
           h("label",{className:"fl"},"Condition"),
           h("div",{className:"cond-grid"},
@@ -950,6 +953,105 @@ function EditSheet({item, onClose, onSaved, userId, plan}) {
 // ── ══════════════════════════════════════════
 // ── ADD ITEM SHEET
 // ── ══════════════════════════════════════════
+// ── BinTrove: bins (storage_locations) linked to items by id ──────────────────
+// Scanning a bin's QR label lists items by items.location_id, so BinTrove must save the id,
+// not just the bin's name. Inline copy of src/core/bin-link.js (app.html can't import it);
+// src/core/bin-link.test.js runs the same tests against both copies.
+// BEGIN_BIN_HELPERS
+function binKey(orgId){ return "bt_last_bin_" + (orgId || ""); }
+function rememberBin(orgId, binId, store){
+  var st = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if(!st || !orgId) return;
+  try { binId ? st.setItem(binKey(orgId), String(binId)) : st.removeItem(binKey(orgId)); } catch(e) {}
+}
+function recallBin(orgId, store){
+  var st = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if(!st || !orgId) return "";
+  try { return st.getItem(binKey(orgId)) || ""; } catch(e) { return ""; }
+}
+function pickDefaultBin(bins, presetId, rememberedId){
+  var list = Array.isArray(bins) ? bins : [];
+  var has = function(id){ return !!id && list.some(function(b){ return b && String(b.id) === String(id); }); };
+  if(has(presetId)) return String(presetId); // only the household's own loaded bins
+  if(has(rememberedId)) return String(rememberedId);
+  return "";
+}
+function withBin(row, bin, prevBin){
+  var r = Object.assign({}, row || {});
+  if(bin && bin.id){ r.location_id = bin.id; r.location = bin.name || ""; }
+  else {
+    r.location_id = null;
+    if(prevBin && (r.location || "") === (prevBin.name || "")) r.location = "";
+  }
+  return r;
+}
+function normBinText(x){ return String(x == null ? "" : x).trim().toLowerCase().replace(/\s+/g, " "); }
+function matchBinByText(bins, text){
+  var t = normBinText(text);
+  if(!t) return null;
+  var hits = (Array.isArray(bins) ? bins : []).filter(function(b){ return b && (normBinText(b.name) === t || (b.code && normBinText(b.code) === t)); });
+  return hits.length === 1 ? hits[0] : null;
+}
+function capMessage(errMsg){
+  var m = /BINTROVE_CAP:(items|bins)/.exec(String(errMsg || ""));
+  if(!m) return null;
+  return m[1] === "bins"
+    ? "You've used all the bins on your plan. Upgrade in Account to add more bins."
+    : "You've reached your plan's item limit. Upgrade in Account to add more items.";
+}
+// END_BIN_HELPERS
+
+// Load this household's bins (BinTrove). Bins made by older phone builds have no vertical,
+// so we don't filter on it here.
+function useBins(userId, enabled){
+  const [bins, setBins] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const reload = useCallback(()=>{
+    if(!enabled || !userId) return;
+    SB.from("storage_locations").select("id,name,code,description").eq("org_id", userId).order("name")
+      .then(({data}) => { setBins(data||[]); setLoaded(true); });
+  }, [userId, enabled]);
+  useEffect(()=>{ reload(); }, [reload]);
+  return [bins, setBins, loaded, reload];
+}
+
+// "Which bin?" — BinTrove's bin chooser (replaces the free-text LocationPicker on home).
+function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?"}){
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+  const saveNew = async () => {
+    if(!newName.trim() || saving) return;
+    setSaving(true); setErr("");
+    const {data, error} = await SB.from("storage_locations")
+      .insert({org_id:userId, vertical:"home", name:newName.trim()}).select("id,name,code,description").single();
+    setSaving(false);
+    if(error){ setErr(capMessage(error.message) || "Couldn't add that bin — please try again."); return; }
+    if(data){
+      setBins(prev => [...prev, data].sort((a,b)=>a.name.localeCompare(b.name)));
+      onChoose(data); setNewName(""); setAdding(false);
+    }
+  };
+  return h("div",{className:"fg bin-picker",style:{background:"rgba(28,158,143,.08)",border:"1px solid rgba(28,158,143,.35)",borderRadius:10,padding:"10px 12px",marginBottom:14}},
+    h("label",{className:"fl",htmlFor:"bt-which-bin"},label),
+    h("select",{id:"bt-which-bin",className:"fs",value:binId||"",
+      onChange:e=>{ const v=e.target.value; if(v==="__add__"){ setAdding(true); return; } setAdding(false); onChoose(bins.find(b=>String(b.id)===v)||null); }},
+      h("option",{value:""},bins.length?"Not in a bin yet":"No bins yet"),
+      bins.map(b=>h("option",{key:b.id,value:b.id},"📦 "+b.name+(b.code?" ("+b.code+")":""))),
+      h("option",{value:"__add__"},"+ New bin…")
+    ),
+    adding && h("div",{style:{display:"flex",gap:8,marginTop:8}},
+      h("input",{className:"fi",placeholder:"Bin name — e.g. Garage Shelf B",value:newName,autoFocus:true,style:{flex:1},
+        onChange:e=>setNewName(e.target.value),onKeyDown:e=>{ if(e.key==="Enter"){ e.preventDefault(); saveNew(); } }}),
+      h("button",{className:"btn btn-gold",disabled:saving||!newName.trim(),onClick:saveNew},saving?"…":"Add"),
+      h("button",{className:"btn btn-ghost",onClick:()=>{ setAdding(false); setNewName(""); setErr(""); }},"✕")
+    ),
+    err && h("div",{style:{fontSize:12,color:"#b0493e",marginTop:6}},err),
+    h("div",{style:{fontSize:11.5,color:"var(--muted)",marginTop:6}},"Items in a bin show up when you scan that bin's label.")
+  );
+}
+
 // ── LocationPicker ─────────────────────────────────────────────────────────
 // Smart dropdown: shows saved locations + inline "Add New Location" form
 function LocationPicker({value, onChange, userId}) {
@@ -1082,9 +1184,21 @@ function ProgramPicker({ctx, readOnly, label="Saving to"}){
   );
 }
 
-function AddSheet({onClose, onAdded, userId, plan, ctx}) {
+function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
   const [step, setStep] = useState("photo"); // photo | details
-  const [f, setF] = useState({name:"",category:CATS[0].id,condition:"Good",size:"N/A",qty:1,location:"",notes:"",mkt:"Not Listed",rent:0,sale:0,avail:"In Stock",tags:[],img:null,images:[]});
+  const blankItem = () => ({name:"",category:CATS[0].id,condition:"Good",size:"N/A",qty:1,location:"",notes:"",mkt:"Not Listed",rent:0,sale:0,avail:"In Stock",tags:[],img:null,images:[]});
+  const [f, setF] = useState(blankItem);
+  // BinTrove: which bin this item goes in. Starts in the bin being filled, else the last bin used.
+  const [bins, setBins, binsLoaded] = useBins(userId, IS_BINTROVE);
+  const [binId, setBinId] = useState(presetBin && presetBin.id ? String(presetBin.id) : "");
+  const binTouched = useRef(!!(presetBin && presetBin.id));
+  useEffect(()=>{
+    if(!IS_BINTROVE || !binsLoaded || binTouched.current) return;
+    setBinId(pickDefaultBin(bins, presetBin && presetBin.id, recallBin(userId)));
+  }, [binsLoaded]);
+  const chooseBin = bin => { binTouched.current = true; setBinId(bin ? String(bin.id) : ""); };
+  const curBin = bins.find(b=>String(b.id)===String(binId)) || (presetBin && String(presetBin.id)===String(binId) ? presetBin : null);
+  const [nextMsg, setNextMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [uploading, setUpl] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -1157,14 +1271,17 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
     let last=null;
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
-      const row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
+      let row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
         qty:parseInt(r.qty,10)||1, avail:"In Stock", mkt:"Not Listed",
         purchase_cost:(r.est_value===""||r.est_value==null)?null:Number(r.est_value),
         img:batchImg, images:batchImg?[batchImg]:[] };
       if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
-      const {data} = await SB.from("items").insert(row).select().single();
+      if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; }
+      const {data, error} = await SB.from("items").insert(row).select().single();
       if(data) last=data;
+      if(error && IS_BINTROVE && capMessage(error.message)){ alert(capMessage(error.message)); break; }
     }
+    if(IS_BINTROVE) rememberBin(userId, curBin ? curBin.id : "");
     setAddingBatch(false);
     if(last) onAdded(last);
     onClose();
@@ -1187,15 +1304,28 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
 
   const skipPhoto = () => setStep("details");
 
-  const save = async () => {
+  // next=true (BinTrove "fill this bin"): keep the sheet open for the next item in the same bin.
+  const save = async (next) => {
     if(!f.name.trim()) return;
     setSaving(true);
-    const row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
+    let row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
     if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical; // active department (RLS-checked)
+    if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; rememberBin(userId, curBin ? curBin.id : ""); }
     const {data,error} = await SB.from("items").insert(row).select().single();
-    if(!error && data) { onAdded(data); onClose(); }
     setSaving(false);
+    if(error && IS_BINTROVE){ alert(capMessage(error.message) || "Couldn't save that item — please try again."); return; }
+    if(!error && data) {
+      onAdded(data);
+      if(next === true && IS_BINTROVE && curBin){
+        setF(blankItem()); setScanInfo(null); setScanErr(""); setBatchItems([]); setBatchImg(null);
+        setNextMsg("Added “"+data.name+"”. Next item for "+(curBin.name||"this bin")+":");
+        setStep("photo");
+        return;
+      }
+      onClose();
+    }
   };
+  const binPicker = IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId}) : null;
 
   if(step==="photo") return h("div",{className:"sheet-overlay",onClick:e=>e.target===e.currentTarget&&onClose()},
     h("div",{className:"sheet"},
@@ -1206,6 +1336,8 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
       ),
       h("div",{className:"sheet-bd"},
         h(ProgramPicker,{ctx}),
+        IS_BINTROVE && nextMsg ? h("div",{className:"bt-next-msg",style:{background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:8,padding:"8px 12px",fontSize:13,color:"#0A5450",marginBottom:12}},nextMsg) : null,
+        binPicker,
         h("p",{style:{fontSize:14,color:"var(--muted)",marginBottom:20,lineHeight:1.6}},
           SCAN_ENABLED
             ? "Scan one item, or scan several at once (a shelf or rack) — the details fill in for you to review before anything is saved."
@@ -1247,6 +1379,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
       ),
       h("div",{className:"sheet-bd"},
         h(ProgramPicker,{ctx,readOnly:true}),
+        IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId,label:"Put these in"}) : null,
         h("div",{style:{display:"flex",gap:12,marginBottom:14,alignItems:"flex-start"}},
           batchImg?h("img",{src:batchImg,alt:"",style:{width:72,height:72,objectFit:"cover",borderRadius:10,flexShrink:0}}):null,
           h("div",{style:{fontSize:13,color:"#0A5450"}},
@@ -1305,7 +1438,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
             CONDS.map(c=>h("button",{key:c,className:`cond-btn${f.condition===c?" on":""}`,onClick:()=>upd("condition",c)},c))
           )
         ),
-        h(LocationPicker,{value:f.location,onChange:v=>upd("location",v),userId}),
+        IS_BINTROVE ? binPicker : h(LocationPicker,{value:f.location,onChange:v=>upd("location",v),userId}),
         h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
           h("div",{className:"fg"},
             h("label",{className:"fl"},"Quantity"),
@@ -1322,9 +1455,11 @@ function AddSheet({onClose, onAdded, userId, plan, ctx}) {
           h("label",{className:"fl"},"Notes"),
           h("textarea",{className:"ft",value:f.notes,onChange:e=>upd("notes",e.target.value),placeholder:IS_BINTROVE?"Condition, serial number, where you bought it…":"Care instructions, production history…",rows:2})
         ),
-        h("button",{className:"btn btn-gold btn-full",onClick:save,disabled:saving||!f.name.trim()},
+        h("button",{className:"btn btn-gold btn-full",onClick:()=>save(false),disabled:saving||!f.name.trim()},
           saving?"Saving…":h("span",{style:{display:"flex",alignItems:"center",gap:6,justifyContent:"center"}},Ic.check(18)," Add to Inventory")
-        )
+        ),
+        IS_BINTROVE && curBin ? h("button",{className:"btn btn-ghost btn-full bt-save-next",style:{marginTop:10},onClick:()=>save(true),disabled:saving||!f.name.trim()},
+          "Add & next item in this bin") : null
       )
     )
   );
@@ -1907,13 +2042,19 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
   const [search, setSearch] = useState("");
   const [catF, setCatF]     = useState("all");
   const [sub, setSub]       = useState("items");
+  // BinTrove: browse by bin ("all" | "none" | <bin id>).
+  const [bins] = useBins(userId, IS_BINTROVE);
+  const [binF, setBinF] = useState("all");
+  const selBin = bins.find(b=>String(b.id)===String(binF)) || null;
 
   const filtered = useMemo(()=>{
     let f=items;
+    if(IS_BINTROVE && binF==="none") f=f.filter(i=>!i.location_id);
+    else if(IS_BINTROVE && binF!=="all") f=f.filter(i=>String(i.location_id||"")===String(binF));
     if(search){const q=search.toLowerCase();f=f.filter(i=>i.name.toLowerCase().includes(q)||(i.location||"").toLowerCase().includes(q)||(i.notes||"").toLowerCase().includes(q));}
     if(catF!=="all") f=f.filter(i=>i.category===catF);
     return f;
-  },[items,search,catF]);
+  },[items,search,catF,binF]);
 
   const SubBar = ()=> IS_BINTROVE ? null : h("div",{style:{display:"flex",gap:6,margin:"0 0 10px"}},
     [["items","Items"],["rentals","Rentals"],["loans","Borrowed & Lent"]].map(([k,l])=>h("button",{key:k,onClick:()=>setSub(k),
@@ -1939,6 +2080,17 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
           Ic.search(17),
           h("input",{className:"search-input",value:search,onChange:e=>setSearch(e.target.value),placeholder:"Search items…",type:"search"})
         )
+      ),
+      // BinTrove: bin pills (browse a bin, then fill it)
+      IS_BINTROVE && bins.length>0 && h("div",{className:"bin-pills",style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},
+        [["all","All bins"],...bins.map(b=>[String(b.id),"📦 "+b.name]),["none","Not in a bin"]].map(([k,l])=>h("button",{key:k,
+          style:{flexShrink:0,padding:"5px 12px",borderRadius:20,border:"1.5px solid",fontFamily:"'DM Sans',sans-serif",fontSize:12,fontWeight:700,cursor:"pointer",
+            background:binF===k?"var(--gold)":"var(--card)",color:binF===k?"#1a1000":"var(--muted)",borderColor:binF===k?"var(--gold)":"var(--border)"},
+          onClick:()=>setBinF(k)},l))
+      ),
+      IS_BINTROVE && selBin && h("div",{className:"bin-banner",style:{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",marginBottom:8,borderRadius:10,background:"rgba(28,158,143,.08)",border:"1px solid rgba(28,158,143,.35)"}},
+        h("div",{style:{flex:1,fontSize:13}},h("b",null,selBin.name)," · ",filtered.length," item",filtered.length!==1?"s":""),
+        h("button",{className:"btn btn-gold bt-fill-bin",style:{padding:"6px 12px",fontSize:13},onClick:()=>onAddItem(selBin)},"＋ Add items to this bin")
       ),
       // Cat filter pills
       h("div",{style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},
@@ -2426,6 +2578,8 @@ function App() {
   const [pointBalance, setPointBalance] = useState(0);
   const [viewItem, setViewItem] = useState(null);
   const [addOpen, setAddOpen]   = useState(false);
+  const [addBin, setAddBin]     = useState(null); // BinTrove: bin to fill when the Add sheet opens
+  const openAdd = bin => { setAddBin(bin && bin.id ? bin : null); setAddOpen(true); };
   const [online, setOnline]     = useState(navigator.onLine);
   const [toast, showT]          = useToast();
   const [programs, setPrograms] = useState([]);   // [{id,name}] — every school/program this user can work in
@@ -2566,8 +2720,8 @@ function App() {
     // Tab content
     !viewItem && h("div",{style:{flex:1,overflow:"hidden",display:"flex",flexDirection:"column"}},
       !isStandalone && h(InstallBanner,null),
-      tab==="home"      && h(HomeTab,{items,org,pointBalance,onAddItem:()=>setAddOpen(true),onViewItem:handleViewItem}),
-      tab==="inventory" && h(InventoryTab,{items,onViewItem:handleViewItem,onAddItem:()=>setAddOpen(true),userId:org?.id||user.id,org,flash:showT,onItemSync:handleItemSync}),
+      tab==="home"      && h(HomeTab,{items,org,pointBalance,onAddItem:()=>openAdd(null),onViewItem:handleViewItem}),
+      tab==="inventory" && h(InventoryTab,{items,onViewItem:handleViewItem,onAddItem:openAdd,userId:org?.id||user.id,org,flash:showT,onItemSync:handleItemSync}),
       tab==="funding"   && h(FundingMobileTab,{userId:org?.id||user.id}),
       tab==="points"    && h(PointsTab,{userId:org?.id||user?.id,pointBalance,setPointBalance}),
       tab==="profile"   && h(ProfileTab,{user,org,onSignOut:signOut,ctx})
@@ -2580,9 +2734,9 @@ function App() {
       ))
     ),
     // FAB — only on home and inventory
-    !viewItem && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && h("button",{className:"fab",onClick:()=>setAddOpen(true)},Ic.plus(26)),
+    !viewItem && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && h("button",{className:"fab",onClick:()=>openAdd(null)},Ic.plus(26)),
     // Add sheet
-    addOpen && h(AddSheet,{onClose:()=>setAddOpen(false),onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx})
+    addOpen && h(AddSheet,{onClose:()=>{setAddOpen(false);setAddBin(null);},onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx,presetBin:addBin})
   );
 }
 

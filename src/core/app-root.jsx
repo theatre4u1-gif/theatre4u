@@ -550,9 +550,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     if(error){
       if(IS_BINTROVE && /BINTROVE_CAP/.test(error.message||"")){
         alert("You've reached your plan's item limit. Upgrade to add more — opening your account.");
-        setMob(false); setPage("profile"); return;
+        setMob(false); setPage("profile"); return null;
       }
-      alert("Could not save item: "+error.message); console.error(error); return;
+      alert("Could not save item: "+error.message); console.error(error); return null;
     }
     if(data){
       setItems(p=>[data,...p]);
@@ -573,6 +573,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         });
       }
     }
+    return data || null; // saved row, or null — lets "Add & next" tell success from failure
   },[user,activeOrgId,activeVertical,org]);
 
   const edit = useCallback(async(item)=>{
