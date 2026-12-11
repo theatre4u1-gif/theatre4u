@@ -8,7 +8,7 @@ import { CAT_MAP } from "./inventory.js";
 import { QR } from "./qr.js";
 import { CSS } from "./styles.js";
 import { usp } from "../lib/backgrounds.js";
-import { DEFAULT_FEATURES, DEFAULT_STEPS, DEFAULT_SOCIAL, DEFAULT_STORY_STATS, DEFAULT_TESTIMONIALS, parseFeatures } from "../lib/landing-defaults.js";
+import { DEFAULT_FEATURES, DEFAULT_STEPS, DEFAULT_SOCIAL, DEFAULT_STORY_STATS, DEFAULT_TESTIMONIALS, HERO_COPY, AUDIENCE_CARDS, audienceFromPath, parseFeatures } from "../lib/landing-defaults.js";
 
 // ── Visit tracking (used by the public landing page) ─────────────────────────
 const TRACK_URL = "https://ldmmphwivnnboyhlxipl.supabase.co/functions/v1/track-visit";
@@ -41,8 +41,14 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   useEffect(()=>{
     const h=()=>setScrolled(window.scrollY>60);
     window.addEventListener("scroll",h,{passive:true});
-    trackVisit("landing");
+    // Audience pages are logged as "landing-schools" etc. so their visits can be compared with the home page.
+    const aud=audienceFromPath(window.location.pathname);
+    trackVisit(aud==="default" ? "landing" : "landing-"+aud);
+    // Someone tapped "Start free" on the instant plain-HTML hero before the app finished loading:
+    // open sign-up for them now (after the sign-up overlay has mounted).
+    if(window.__t4uWantsSignup){ window.__t4uWantsSignup=false; setTimeout(()=>{ onSignUp&&onSignUp(); },0); }
     return()=>window.removeEventListener("scroll",h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once on arrival
   },[]);
   // Editable marketing content (site_content) + brand theme (site_theme) for this door — falls back to defaults if unset.
   const[content,setContent]=useState({});
@@ -62,11 +68,19 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   if(theme.accent&&String(theme.accent).trim()) themeVars["--gold"]=theme.accent;
   if(theme.primary&&String(theme.primary).trim()) themeVars["--goldd"]=theme.primary;
   // Landing section order + visibility (set in the admin Content editor → Page layout).
-  const DEFAULT_SECTION_ORDER=["hero","social","testimonials","features","howitworks","pricing","finalcta","story"];
+  const DEFAULT_SECTION_ORDER=["hero","audience","testimonials","features","howitworks","pricing","finalcta","story","social"];
   const savedOrder=(content["landing.layout.order"]||"").split(",").map(s=>s.trim()).filter(Boolean);
   const sectionOrder=[...savedOrder.filter(id=>DEFAULT_SECTION_ORDER.includes(id)), ...DEFAULT_SECTION_ORDER.filter(id=>!savedOrder.includes(id))];
   const ord=(id)=>{const i=sectionOrder.indexOf(id);return i<0?90:i;};
-  const vis=(id)=>content["landing.section."+id+".show"]!=="0";
+  // The icon "feature strip" repeats the feature cards, so it is hidden unless the admin turns it back on.
+  const vis=(id)=>id==="social" ? content["landing.section.social.show"]==="1" : content["landing.section."+id+".show"]!=="0";
+  // Which audience this address is for (/schools, /community-theatres, /districts, or the default home page).
+  const door = IS_ARTSTRACKER ? "artstracker" : "theatre4u";
+  const audience = audienceFromPath(typeof window!=="undefined" ? window.location.pathname : "/");
+  const hero = HERO_COPY[door][audience] || HERO_COPY[door].default;
+  // Admin-edited hero copy applies to the default home page only; audience pages keep their own copy.
+  const hc=(k,fb)=> audience==="default" ? c(k,fb) : fb;
+  const[tourOpen,setTourOpen]=useState(false);
 
   // Feature cards: admin override (site_content) or the shared defaults for this door.
   const features = parseFeatures(content["landing.features.items"]) || DEFAULT_FEATURES[IS_ARTSTRACKER?"artstracker":"theatre4u"];
@@ -107,72 +121,92 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
       </div>
       <div style={{display:"flex",gap:10,alignItems:"center"}}>
         <button onClick={onSignIn} style={{background:"none",border:"1px solid rgba(255,255,255,.25)",color:"rgba(255,255,255,.8)",padding:"7px 16px",borderRadius:7,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:13,fontWeight:600}}>Sign In</button>
-        <button onClick={onSignUp} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"7px 18px",borderRadius:7,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:13,fontWeight:800}}>Get Started Free →</button>
+        <button onClick={onSignUp} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"7px 18px",borderRadius:7,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:13,fontWeight:800}}>Start free →</button>
       </div>
     </nav>
 
     {/* ── Reorderable / hideable sections (order + visibility from admin Page-layout) ── */}
     <div style={{display:"flex",flexDirection:"column"}}>
 
-    {/* ── Hero ── */}
-    <div style={{order:ord("hero"),position:"relative",minHeight:"100vh",display:vis("hero")?"flex":"none",flexDirection:"column",alignItems:"center",justifyContent:"center",textAlign:"center",padding:"120px 24px 80px",overflow:"hidden"}}>
+    {/* ── Hero ── one audience, one button, one quiet secondary link, and a look at the real product. */}
+    <div style={{order:ord("hero"),position:"relative",display:vis("hero")?"flex":"none",flexDirection:"column",alignItems:"center",justifyContent:"center",textAlign:"center",padding:"104px 24px 56px",overflow:"hidden"}}>
       {/* Background image */}
       <img src={c("landing.hero.bg_image", usp("photo-1503095396549-807759245b35",1600,900))} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",objectFit:"cover",opacity:.2,pointerEvents:"none"}}/>
       <div style={{position:"absolute",inset:0,background:"linear-gradient(to bottom,rgba(13,10,8,.7) 0%,rgba(13,10,8,.5) 50%,rgba(13,10,8,.95) 100%)",pointerEvents:"none"}}/>
-      <div style={{position:"relative",zIndex:1,maxWidth:760}}>
-        <div style={{position:"relative",display:"flex",justifyContent:"center",alignItems:"center",margin:"0 auto 56px",minHeight:210}}>
-          <div aria-hidden="true" style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",width:"min(780px,97vw)",height:300,borderRadius:"50%",pointerEvents:"none",background:"radial-gradient(ellipse at 50% 50%, rgba(250,244,232,.97) 0%, rgba(249,242,227,.95) 70%, rgba(243,221,165,.45) 82%, rgba(234,193,108,.15) 89%, transparent 94%)",filter:"blur(2px)"}}/>
-          <img src={LOGO_FULL} alt={APP_NAME} style={{position:"relative",zIndex:1,width:"min(520px,88vw)",height:"auto",display:"block"}}/>
+      <div style={{position:"relative",zIndex:1,maxWidth:780,width:"100%"}}>
+        <div style={{display:"inline-flex",alignItems:"center",gap:7,padding:"4px 14px",background:"rgba(212,168,67,.15)",border:"1px solid rgba(212,168,67,.3)",borderRadius:20,fontSize:12,fontWeight:700,color:"var(--gold)",textTransform:"uppercase",letterSpacing:1,marginBottom:16}}>
+          {hc("landing.hero.eyebrow", hero.eyebrow)}
         </div>
-        <div style={{display:"inline-flex",alignItems:"center",gap:7,padding:"4px 14px",background:"rgba(212,168,67,.15)",border:"1px solid rgba(212,168,67,.3)",borderRadius:20,fontSize:12,fontWeight:700,color:"var(--gold)",textTransform:"uppercase",letterSpacing:1,marginBottom:14}}>
-          {c("landing.hero.eyebrow", IS_ARTSTRACKER ? "🎨 The Platform for Arts & Activity Programs" : "🎭 The Platform for Theatre Programs")}
-        </div>
-        {/* Announcement ribbon — editable in the admin Content editor; clear the "Show" toggle to hide it. */}
-        {content["landing.announcement.show"]!=="0" && (
-        <div style={{marginBottom:20}}>
+        {/* Announcement ribbon — editable in the admin Content editor. Off unless the admin turns it on. */}
+        {audience==="default" && content["landing.announcement.show"]==="1" && (content["landing.announcement.text"]||"").trim() && (
+        <div style={{marginBottom:16}}>
           <span style={{display:"inline-flex",alignItems:"center",gap:8,padding:"7px 18px",background:"rgba(76,175,80,.13)",border:"1px solid rgba(76,175,80,.4)",borderRadius:22,fontSize:13.5,fontWeight:700,color:"#82d68c"}}>
-            {c("landing.announcement.text", "⭐ Now live. Start free, upgrade to Pro any time.")}
+            {content["landing.announcement.text"]}
           </span>
         </div>
         )}
-        <h1 style={{fontFamily:"'Playfair Display',serif",fontSize:"clamp(42px,7vw,76px)",lineHeight:1.05,marginBottom:20,color:"#fff"}}>
-          {content["landing.hero.headline"]&&String(content["landing.hero.headline"]).trim()
+        <h1 style={{fontFamily:"'Playfair Display',serif",fontSize:"clamp(34px,5.6vw,62px)",lineHeight:1.08,marginBottom:18,color:"#fff"}}>
+          {audience==="default" && content["landing.hero.headline"]&&String(content["landing.hero.headline"]).trim()
             ? content["landing.hero.headline"]
-            : <>{IS_ARTSTRACKER ? "Everything your program needs —" : "Everything your theatre program needs —"}{" "}<span style={{color:"var(--gold)"}}>in one place</span></>}
+            : <>{hero.headline}{" "}<span style={{color:"var(--gold)"}}>{hero.gold}</span></>}
         </h1>
-        <p style={{fontSize:"clamp(16px,2.5vw,20px)",color:"rgba(255,255,255,.7)",lineHeight:1.7,marginBottom:36,maxWidth:600,margin:"0 auto 36px"}}>
-          {c("landing.hero.subhead", IS_ARTSTRACKER ? "For theatre, music, dance, and visual arts — and any program that needs to keep track of what it owns. Know what you have, find what you need, and share with programs near you." : "Know what you have. Find what you need. Built for theatre programs of every size — schools, colleges, and community theatres.")}
+        <p style={{fontSize:"clamp(16px,2.2vw,19px)",color:"rgba(255,255,255,.75)",lineHeight:1.65,maxWidth:620,margin:"0 auto 28px"}}>
+          {hc("landing.hero.subhead", hero.subhead)}
         </p>
-        <div style={{display:"flex",gap:12,justifyContent:"center",flexWrap:"wrap"}}>
-          <button onClick={onSignUp} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"14px 32px",borderRadius:10,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:16,fontWeight:800,boxShadow:"0 4px 24px rgba(212,168,67,.4)"}}>
-            {c("landing.hero.cta_label", "Get Started Free — No credit card →")}
+        <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:14}}>
+          <button onClick={onSignUp} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"15px 34px",borderRadius:10,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:17,fontWeight:800,boxShadow:"0 4px 24px rgba(212,168,67,.4)",maxWidth:"100%"}}>
+            {hc("landing.hero.cta_label", "Start free — no credit card →")}
           </button>
-          <button onClick={onSignIn} style={{background:"rgba(255,255,255,.1)",border:"1px solid rgba(255,255,255,.2)",color:"#fff",padding:"14px 24px",borderRadius:10,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:15,fontWeight:600}}>
-            Sign In
-          </button>
-          {onTakeTour && (
-            <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"center"}}>
-              <button onClick={()=>window.location.href=window.location.href.split("?")[0]+"?demo=1"}
-                style={{background:"linear-gradient(135deg,rgba(212,168,67,.25),rgba(212,168,67,.1))",
-                  border:"1px solid rgba(212,168,67,.6)",color:"rgba(212,168,67,.95)",
-                  padding:"12px 22px",borderRadius:10,cursor:"pointer",
-                  fontFamily:"'DM Sans',sans-serif",fontSize:14,fontWeight:700}}>
-                🎭 Try the Full Demo
-              </button>
-              <button onClick={onTakeTour}
-                style={{background:"transparent",border:"1px solid rgba(255,255,255,.2)",
-                  color:"rgba(255,255,255,.65)",padding:"12px 20px",borderRadius:10,cursor:"pointer",
-                  fontFamily:"'DM Sans',sans-serif",fontSize:13,fontWeight:500}}>
-                👁 Quick Preview
-              </button>
-            </div>
-          )}
+          {hero.secondary==="contact"
+            ? <a href={IS_ARTSTRACKER ? "mailto:"+APP_EMAIL+"?subject="+encodeURIComponent("ArtsTracker district plan") : "/contact.html"} style={{color:"rgba(255,255,255,.8)",fontSize:15,fontWeight:600,textDecoration:"underline",textUnderlineOffset:3}}>Ask Bob about a district plan →</a>
+            : <button onClick={()=>setTourOpen(true)} style={{background:"none",border:"none",color:"rgba(255,255,255,.8)",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",textDecoration:"underline",textUnderlineOffset:3,padding:4}}>▶ Watch the 1-minute tour</button>}
         </div>
-        <div style={{marginTop:20,fontSize:12,color:"rgba(255,255,255,.4)"}}>
-          Free plan available · Pro from $15/month · No contracts
+        <div style={{marginTop:16,fontSize:12.5,color:"rgba(255,255,255,.45)"}}>
+          {hero.fine || "Free for your first 25 items · Pro from $15/month · No contracts"}
         </div>
+        {/* A real look at the product: the tour video's poster frame, click to play. */}
+        <button onClick={()=>setTourOpen(true)} aria-label="Play the 1-minute product tour" style={{position:"relative",display:"block",width:"100%",maxWidth:720,margin:"36px auto 0",padding:0,border:"1px solid rgba(212,168,67,.35)",borderRadius:14,overflow:"hidden",cursor:"pointer",background:"#000",boxShadow:"0 12px 48px rgba(0,0,0,.55)"}}>
+          <img src="/tour-poster.jpg" alt={"A look inside "+APP_NAME+": the inventory screen"} loading="lazy" style={{display:"block",width:"100%",height:"auto",aspectRatio:"1280 / 604",objectFit:"cover"}}/>
+          <span aria-hidden="true" style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",width:72,height:72,borderRadius:"50%",background:"rgba(232,184,93,.95)",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 20px rgba(0,0,0,.5)"}}>
+            <span style={{display:"block",width:0,height:0,borderTop:"14px solid transparent",borderBottom:"14px solid transparent",borderLeft:"22px solid #1a0f00",marginLeft:6}}/>
+          </span>
+          <span style={{position:"absolute",left:0,right:0,bottom:0,padding:"10px 14px",background:"linear-gradient(to top,rgba(0,0,0,.8),transparent)",color:"#fff",fontSize:13,fontWeight:700,textAlign:"left"}}>See it in action · 1 minute</span>
+        </button>
       </div>
     </div>
+
+    {/* ── Who is this for? ── sends each audience to the page written for them. */}
+    <div style={{order:ord("audience"),display:vis("audience")?"block":"none",padding:"8px 24px 56px",maxWidth:1000,margin:"0 auto",width:"100%"}}>
+      <div style={{textAlign:"center",fontSize:12,fontWeight:800,textTransform:"uppercase",letterSpacing:2,color:"var(--gold)",marginBottom:16}}>Who are you organizing for?</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:14}}>
+        {AUDIENCE_CARDS[door].map(a=>{
+          const on = a.id===audience;
+          return(
+          <a key={a.id} href={a.href} aria-current={on?"page":undefined} style={{display:"block",textDecoration:"none",background:on?"rgba(212,168,67,.12)":"rgba(255,255,255,.04)",border:"1px solid "+(on?"rgba(212,168,67,.5)":"rgba(255,255,255,.1)"),borderRadius:12,padding:"16px 18px",color:"#fff"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}>
+              <span style={{fontSize:22}}>{a.icon}</span>
+              <span style={{fontFamily:"'Playfair Display',serif",fontSize:18}}>{a.title}</span>
+              <span style={{marginLeft:"auto",color:"var(--gold)",fontWeight:800}}>{on?"✓":"→"}</span>
+            </div>
+            <div style={{fontSize:13.5,color:"rgba(255,255,255,.6)",lineHeight:1.55}}>{a.desc}</div>
+          </a>);
+        })}
+      </div>
+    </div>
+
+    {/* ── Product tour (plays only when opened, so it adds nothing to page load) ── */}
+    {tourOpen && (
+      <div role="dialog" aria-modal="true" aria-label="Product tour" onClick={()=>setTourOpen(false)} onKeyDown={e=>{if(e.key==="Escape")setTourOpen(false);}}
+        style={{position:"fixed",inset:0,zIndex:2000,background:"rgba(0,0,0,.88)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+        <div onClick={e=>e.stopPropagation()} style={{position:"relative",width:"100%",maxWidth:1100}}>
+          <button autoFocus onClick={()=>setTourOpen(false)} aria-label="Close the tour" style={{position:"absolute",top:-44,right:0,background:"rgba(255,255,255,.12)",border:"1px solid rgba(255,255,255,.3)",color:"#fff",borderRadius:8,padding:"6px 14px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontWeight:700}}>Close ✕</button>
+          <video src="/booth.mp4" poster="/tour-poster.jpg" controls autoPlay playsInline style={{display:"block",width:"100%",borderRadius:12,background:"#000"}}/>
+          <div style={{textAlign:"center",marginTop:16}}>
+            <button onClick={()=>{setTourOpen(false);onSignUp&&onSignUp();}} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"12px 28px",borderRadius:10,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:15,fontWeight:800}}>Start free — no credit card →</button>
+          </div>
+        </div>
+      </div>
+    )}
 
     {/* ── Social proof strip ── */}
     <div style={{order:ord("social"),background:"rgba(212,168,67,.08)",borderTop:"1px solid rgba(212,168,67,.15)",borderBottom:"1px solid rgba(212,168,67,.15)",padding:"16px 32px",display:vis("social")?"flex":"none",flexWrap:"wrap",gap:24,justifyContent:"center",alignItems:"center"}}>
@@ -307,6 +341,13 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
         {c("landing.cta.button","Start Free — No credit card required →")}
       </button>
       <div style={{marginTop:14,fontSize:12,color:"rgba(255,255,255,.3)"}}>{c("landing.cta.fineprint","Free plan · No contracts · Cancel anytime")}</div>
+      {/* The click-around demo lives here (it used to compete with the main button in the hero). */}
+      {onTakeTour && (
+        <div style={{marginTop:22,fontSize:14,color:"rgba(255,255,255,.55)"}}>
+          Rather click around first?{" "}
+          <a href="?demo=1" style={{color:"var(--gold)",fontWeight:700,textDecoration:"underline",textUnderlineOffset:3}}>Explore a sample program</a>
+        </div>
+      )}
     </div>
 
     {/* Our Story */}
