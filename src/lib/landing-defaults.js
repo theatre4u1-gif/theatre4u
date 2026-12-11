@@ -82,3 +82,104 @@ export function parseFeatures(raw) {
   } catch (e) { /* fall back */ }
   return null;
 }
+
+// ── Hero copy per audience ────────────────────────────────────────────────────
+// The home page speaks to one audience at a time. "default" is what theatre4u.org/ and
+// artstracker.org/ show; the others are served at their own addresses so a link in an email,
+// a conference handout or an ad can send each audience to a page written for them:
+//   /schools · /community-theatres · /districts   (any unknown path already serves the home page).
+// headline = plain part, gold = the highlighted tail. secondary = the one quiet link under the button
+// ("tour" plays the 76-second video, "contact" asks about a district plan). fine = optional small print under
+// the button (defaults to the free-plan line). Prices here must match src/core/plans.js.
+// An admin-saved hero (site_content) overrides "default" only; audience pages always use this copy.
+export const AUDIENCE_BY_PATH = {
+  "/schools": "schools",
+  "/community-theatres": "community",
+  "/community-theatre": "community",
+  "/districts": "districts",
+  "/district": "districts",
+};
+
+export const HERO_COPY = {
+  theatre4u: {
+    default: {
+      eyebrow: "For school & community theatre programs",
+      headline: "Find any costume or prop",
+      gold: "in seconds.",
+      subhead: "Snap a photo, stick a QR label on the bin, and always know what your program owns and where it lives. Built by a theatre teacher, free for your first 25 items.",
+      secondary: "tour",
+    },
+    schools: {
+      eyebrow: "For middle & high school drama programs",
+      headline: "Stop digging through the costume loft",
+      gold: "before every show.",
+      subhead: "Catalog costumes, props and set pieces from your phone, let student crew help with their own logins, and pull each show's list in minutes. Free for your first 25 items.",
+      secondary: "tour",
+    },
+    community: {
+      eyebrow: "For community theatres",
+      headline: "Your volunteers can find it",
+      gold: "without calling you.",
+      subhead: "One shared inventory of costumes, props and set pieces that your whole team can search from their phones, with QR labels on every bin. Lend or rent pieces to nearby theatres only if you want to.",
+      secondary: "tour",
+    },
+    districts: {
+      eyebrow: "For district fine arts leaders",
+      headline: "See what every school's theatre program owns",
+      gold: "from one dashboard.",
+      subhead: "Each school keeps its own inventory. You get a district dashboard, bulk import, and loans between your schools.",
+      secondary: "contact",
+      fine: "District plans from $49/month for up to 6 schools · Larger districts welcome",
+    },
+  },
+  artstracker: {
+    default: {
+      eyebrow: "For school arts programs",
+      headline: "Theatre, music, dance and art inventory,",
+      gold: "finally in one place.",
+      subhead: "Every department tracks its costumes, instruments, equipment and supplies with photos and QR labels, and you can see all of it from one account. Free to start with one department.",
+      secondary: "tour",
+    },
+    schools: {
+      eyebrow: "For a school's arts departments",
+      headline: "One account for every arts department",
+      gold: "at your school.",
+      subhead: "Theatre, choir, band, dance and visual art each keep their own inventory, storage map and funding, and you can see it all together. Free to start with one department.",
+      secondary: "tour",
+    },
+    community: {
+      eyebrow: "For community arts organizations",
+      headline: "Know what your organization owns",
+      gold: "and where it lives.",
+      subhead: "Costumes, instruments, equipment and supplies in one shared inventory your volunteers can search from their phones, with QR labels on every bin. Free to start.",
+      secondary: "tour",
+    },
+    districts: {
+      eyebrow: "For district arts leaders",
+      headline: "See every school's arts inventory",
+      gold: "from one dashboard.",
+      subhead: "Theatre, music, dance and visual art at every school, with a district dashboard, bulk import and loans between schools. Purchase orders accepted.",
+      secondary: "contact",
+      fine: "District plans from $199/month for up to 6 schools · Larger districts welcome",
+    },
+  },
+};
+
+// "Who is this for?" chooser shown right under the hero. Each card links to that audience's page.
+export const AUDIENCE_CARDS = {
+  theatre4u: [
+    { id: "schools",   href: "/schools",            icon: "🎓", title: "School drama programs", desc: "Student crew logins, show pull lists, QR-labelled bins." },
+    { id: "community", href: "/community-theatres", icon: "🎭", title: "Community theatres",     desc: "One inventory every volunteer can search from a phone." },
+    { id: "districts", href: "/districts",          icon: "🏫", title: "Districts",              desc: "Every school's inventory, one dashboard, shared between schools." },
+  ],
+  artstracker: [
+    { id: "schools",   href: "/schools",   icon: "🏫", title: "A whole school",       desc: "Theatre, music, dance and art departments under one account." },
+    { id: "default",   href: "/",          icon: "🎨", title: "One arts department",  desc: "Start free with the program you run, add departments later." },
+    { id: "districts", href: "/districts", icon: "🗺️", title: "Districts",            desc: "District dashboard, loans between schools, purchase orders accepted." },
+  ],
+};
+
+export function audienceFromPath(pathname) {
+  const p = String(pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
+  return AUDIENCE_BY_PATH[p] || "default";
+}
