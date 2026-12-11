@@ -203,7 +203,7 @@ function HeroPreview({ vals, theme, def }) {
         <span style={{ display: "inline-block", padding: "4px 13px", background: "rgba(212,168,67,.15)", border: "1px solid rgba(212,168,67,.3)", borderRadius: 20, fontSize: 10, fontWeight: 700, color: gold, textTransform: "uppercase", letterSpacing: 1 }}>{v("landing.hero.eyebrow")}</span>
       </div>
       {/* announcement (beta) ribbon */}
-      {vals["landing.announcement.show"] === "1" && (
+      {vals["landing.announcement.show"] === "1" && (vals["landing.announcement.text"] || "").trim() && (
         <div style={{ marginBottom: 14 }}>
           <span style={{ display: "inline-block", padding: "5px 14px", background: "rgba(76,175,80,.13)", border: "1px solid rgba(76,175,80,.4)", borderRadius: 20, fontSize: 11.5, fontWeight: 700, color: "#82d68c" }}>{v("landing.announcement.text")}</span>
         </div>

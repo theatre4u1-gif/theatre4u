@@ -89,7 +89,7 @@ export function parseFeatures(raw) {
 // a conference handout or an ad can send each audience to a page written for them:
 //   /schools · /community-theatres · /districts   (any unknown path already serves the home page).
 // headline = plain part, gold = the highlighted tail. secondary = the one quiet link under the button
-// ("tour" plays the 1-minute video, "contact" asks about a district plan). fine = optional small print under
+// ("tour" plays the 76-second video, "contact" asks about a district plan). fine = optional small print under
 // the button (defaults to the free-plan line). Prices here must match src/core/plans.js.
 // An admin-saved hero (site_content) overrides "default" only; audience pages always use this copy.
 export const AUDIENCE_BY_PATH = {
@@ -127,7 +127,7 @@ export const HERO_COPY = {
       eyebrow: "For district fine arts leaders",
       headline: "See what every school's theatre program owns",
       gold: "from one dashboard.",
-      subhead: "Each school keeps its own inventory. You get a district dashboard, sharing between your schools, and a funding rollup across every school's program.",
+      subhead: "Each school keeps its own inventory. You get a district dashboard, bulk import, and loans between your schools.",
       secondary: "contact",
       fine: "District plans from $49/month for up to 6 schools · Larger districts welcome",
     },
@@ -158,7 +158,7 @@ export const HERO_COPY = {
       eyebrow: "For district arts leaders",
       headline: "See every school's arts inventory",
       gold: "from one dashboard.",
-      subhead: "Theatre, music, dance and visual art at every school, with district dashboards and a funding rollup. Purchase orders accepted.",
+      subhead: "Theatre, music, dance and visual art at every school, with a district dashboard, bulk import and loans between schools. Purchase orders accepted.",
       secondary: "contact",
       fine: "District plans from $199/month for up to 6 schools · Larger districts welcome",
     },
@@ -175,7 +175,7 @@ export const AUDIENCE_CARDS = {
   artstracker: [
     { id: "schools",   href: "/schools",   icon: "🏫", title: "A whole school",       desc: "Theatre, music, dance and art departments under one account." },
     { id: "default",   href: "/",          icon: "🎨", title: "One arts department",  desc: "Start free with the program you run, add departments later." },
-    { id: "districts", href: "/districts", icon: "🗺️", title: "Districts",            desc: "District dashboards, funding rollup, purchase orders accepted." },
+    { id: "districts", href: "/districts", icon: "🗺️", title: "Districts",            desc: "District dashboard, loans between schools, purchase orders accepted." },
   ],
 };
 

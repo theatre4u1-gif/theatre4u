@@ -159,18 +159,18 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
           </button>
           {hero.secondary==="contact"
             ? <a href={IS_ARTSTRACKER ? "mailto:"+APP_EMAIL+"?subject="+encodeURIComponent("ArtsTracker district plan") : "/contact.html"} style={{color:"rgba(255,255,255,.8)",fontSize:15,fontWeight:600,textDecoration:"underline",textUnderlineOffset:3}}>Ask Bob about a district plan →</a>
-            : <button onClick={()=>setTourOpen(true)} style={{background:"none",border:"none",color:"rgba(255,255,255,.8)",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",textDecoration:"underline",textUnderlineOffset:3,padding:4}}>▶ Watch the 1-minute tour</button>}
+            : <button onClick={()=>setTourOpen(true)} style={{background:"none",border:"none",color:"rgba(255,255,255,.8)",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",textDecoration:"underline",textUnderlineOffset:3,padding:4}}>▶ Watch the quick tour</button>}
         </div>
         <div style={{marginTop:16,fontSize:12.5,color:"rgba(255,255,255,.45)"}}>
           {hero.fine || "Free for your first 25 items · Pro from $15/month · No contracts"}
         </div>
         {/* A real look at the product: the tour video's poster frame, click to play. */}
-        <button onClick={()=>setTourOpen(true)} aria-label="Play the 1-minute product tour" style={{position:"relative",display:"block",width:"100%",maxWidth:720,margin:"36px auto 0",padding:0,border:"1px solid rgba(212,168,67,.35)",borderRadius:14,overflow:"hidden",cursor:"pointer",background:"#000",boxShadow:"0 12px 48px rgba(0,0,0,.55)"}}>
+        <button onClick={()=>setTourOpen(true)} aria-label="Play the quick product tour" style={{position:"relative",display:"block",width:"100%",maxWidth:720,margin:"36px auto 0",padding:0,border:"1px solid rgba(212,168,67,.35)",borderRadius:14,overflow:"hidden",cursor:"pointer",background:"#000",boxShadow:"0 12px 48px rgba(0,0,0,.55)"}}>
           <img src="/tour-poster.jpg" alt={"A look inside "+APP_NAME+": the inventory screen"} loading="lazy" style={{display:"block",width:"100%",height:"auto",aspectRatio:"1280 / 604",objectFit:"cover"}}/>
           <span aria-hidden="true" style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",width:72,height:72,borderRadius:"50%",background:"rgba(232,184,93,.95)",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 20px rgba(0,0,0,.5)"}}>
             <span style={{display:"block",width:0,height:0,borderTop:"14px solid transparent",borderBottom:"14px solid transparent",borderLeft:"22px solid #1a0f00",marginLeft:6}}/>
           </span>
-          <span style={{position:"absolute",left:0,right:0,bottom:0,padding:"10px 14px",background:"linear-gradient(to top,rgba(0,0,0,.8),transparent)",color:"#fff",fontSize:13,fontWeight:700,textAlign:"left"}}>See it in action · 1 minute</span>
+          <span style={{position:"absolute",left:0,right:0,bottom:0,padding:"10px 14px",background:"linear-gradient(to top,rgba(0,0,0,.8),transparent)",color:"#fff",fontSize:13,fontWeight:700,textAlign:"left"}}>See it in action · 1:16</span>
         </button>
       </div>
     </div>
@@ -198,10 +198,11 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
     {tourOpen && (
       <div role="dialog" aria-modal="true" aria-label="Product tour" onClick={()=>setTourOpen(false)} onKeyDown={e=>{if(e.key==="Escape")setTourOpen(false);}}
         style={{position:"fixed",inset:0,zIndex:2000,background:"rgba(0,0,0,.88)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
-        <div onClick={e=>e.stopPropagation()} style={{position:"relative",width:"100%",maxWidth:1100}}>
-          <button autoFocus onClick={()=>setTourOpen(false)} aria-label="Close the tour" style={{position:"absolute",top:-44,right:0,background:"rgba(255,255,255,.12)",border:"1px solid rgba(255,255,255,.3)",color:"#fff",borderRadius:8,padding:"6px 14px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontWeight:700}}>Close ✕</button>
-          <video src="/booth.mp4" poster="/tour-poster.jpg" controls autoPlay playsInline style={{display:"block",width:"100%",borderRadius:12,background:"#000"}}/>
-          <div style={{textAlign:"center",marginTop:16}}>
+        <div onClick={e=>e.stopPropagation()} style={{position:"relative",width:"100%",maxWidth:1100,maxHeight:"100%",display:"flex",flexDirection:"column",alignItems:"center"}}>
+          <button autoFocus onClick={()=>setTourOpen(false)} aria-label="Close the tour" style={{alignSelf:"flex-end",marginBottom:8,flexShrink:0,background:"rgba(255,255,255,.12)",border:"1px solid rgba(255,255,255,.3)",color:"#fff",borderRadius:8,padding:"6px 14px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontWeight:700}}>Close ✕</button>
+          {/* Height is capped so Close and Start free stay on screen, even on a phone held sideways. */}
+          <video src="/booth.mp4" poster="/tour-poster.jpg" controls autoPlay playsInline style={{display:"block",width:"100%",maxHeight:"calc(100vh - 140px)",objectFit:"contain",borderRadius:12,background:"#000"}}/>
+          <div style={{textAlign:"center",marginTop:12,flexShrink:0}}>
             <button onClick={()=>{setTourOpen(false);onSignUp&&onSignUp();}} style={{background:"linear-gradient(135deg,var(--gold),var(--goldd))",border:"none",color:"#1a0f00",padding:"12px 28px",borderRadius:10,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontSize:15,fontWeight:800}}>Start free — no credit card →</button>
           </div>
         </div>
