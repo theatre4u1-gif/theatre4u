@@ -1,11 +1,18 @@
 // feedback-notify — emails the founder when a beta user submits feedback.
 // Flagged high-importance; bugs and low ratings are marked as action-needed.
 // Called fire-and-forget from the feedback widget. verify_jwt=false.
+// Dec 2026 lockdown: only a POST from a signed-in user with real content sends
+// an email. Bare visits, anonymous calls and empty bodies are refused, so the
+// public URL can no longer trigger empty "a program · other" alerts.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const TO = "hello@theatre4u.org";        // founder inbox (read personally)
 const FROM = "Theatre4u Feedback <hello@theatre4u.org>";
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const filled = (v: unknown) => v != null && String(v).trim() !== "";
 
 const esc = (s: string) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const cors = () => ({ "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization,x-client-info,apikey,content-type", "Access-Control-Allow-Methods": "POST,OPTIONS" });
@@ -13,8 +20,18 @@ const json = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: 
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors() });
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   try {
+    // Require a real signed-in user (the public anon key alone is not enough).
+    const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+    if (!token) return json({ error: "sign in required" }, 401);
+    const { data: { user }, error: authErr } = await createClient(SUPABASE_URL, ANON_KEY).auth.getUser(token);
+    if (authErr || !user) return json({ error: "sign in required" }, 401);
+
     const b = await req.json().catch(() => ({}));
+    const hasContent = filled(b.message) || filled(b.rating) || filled(b.hardest_inventory) ||
+      filled(b.prop28_pain_score) || filled(b.lending_barrier) || filled(b.wishlist_hour);
+    if (!hasContent) return json({ error: "empty feedback" }, 400);
     const org = esc(b.org_name || "a program");
     const cat = String(b.category || "other");
     const rating = b.rating != null ? Number(b.rating) : null;
