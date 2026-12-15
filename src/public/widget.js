@@ -50,6 +50,13 @@
     return fetch(SB_URL + "/rest/v1/" + path, { headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY } })
       .then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
   }
+  function rpc(fn, body){
+    return fetch(SB_URL + "/rest/v1/rpc/" + fn, {
+      method: "POST",
+      headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
+  }
   function priceOf(it){
     if (it.mkt === "For Loan") return "Free to borrow";
     var p = [];
@@ -95,13 +102,18 @@
   ensureAssets();
   host.innerHTML = note("Loading…");
 
-  api("orgs?slug=eq." + encodeURIComponent(slug) + "&profile_public=eq.true&select=id,name,type,location,logo_url&limit=1").then(function(orgs){
+  // Visitors may only read a fixed set of columns (column-level grants for the
+  // public role). Ask for ANY other column and the whole request is refused,
+  // so: the org comes from the get_public_org function (public profiles only),
+  // and the item query names only publicly readable columns. Hiding items a
+  // teacher has not approved yet is enforced by the database's row security,
+  // not by a filter here (visitors cannot read review_status).
+  rpc("get_public_org", { p_slug: slug }).then(function(orgs){
     var org = orgs && orgs[0];
     if (!org) { host.innerHTML = ""; return; }   // private or not found -> render nothing
     var q = "items?org_id=eq." + encodeURIComponent(org.id)
-      + "&mkt=neq." + encodeURIComponent("Not Listed")
+      + "&mkt=not.in.(" + encodeURIComponent('"Not Listed","Private"') + ")"
       + "&avail=eq." + encodeURIComponent("In Stock")
-      + "&review_status=eq." + encodeURIComponent("approved")  // never surface pending student items
       + "&select=name,category,img,images,mkt,rent,sale,condition,display_id"
       + "&order=added.desc&limit=" + limit;
     api(q).then(function(items){ render(org, items || []); });
