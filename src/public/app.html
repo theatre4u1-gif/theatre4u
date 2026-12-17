@@ -1001,6 +1001,125 @@ function capMessage(errMsg){
 }
 // END_BIN_HELPERS
 
+// ── BinTrove places: rooms › racks › bins. Inline copy of src/core/place-tree.js (tested by
+// src/core/place-tree.test.js against both copies).
+// BEGIN_PLACE_HELPERS
+var PLACE_ROWS = { alpha:["A","B","C","D","E","F","G","H"], num:["1","2","3","4","5","6","7","8"], shelf:["Shelf 1","Shelf 2","Shelf 3","Shelf 4","Shelf 5","Shelf 6","Shelf 7","Shelf 8"], custom:["Top","Upper","Middle","Lower","Bottom"] };
+function placeKind(loc){
+  var t = loc && loc.location_type;
+  return t === "room" || t === "rack" ? t : "bin";
+}
+function placeIcon(loc){
+  var k = placeKind(loc);
+  return k === "room" ? "🏠" : k === "rack" ? "🗄️" : "📦";
+}
+function placeIndex(list){
+  var m = {};
+  (Array.isArray(list) ? list : []).forEach(function(l){ if(l && l.id != null) m[String(l.id)] = l; });
+  return m;
+}
+// Root-first chain of containers ending with loc itself. Cycle- and depth-safe.
+function placeChain(loc, list){
+  if(!loc) return [];
+  var idx = placeIndex(list), out = [loc], seen = {}, cur = loc;
+  seen[String(loc.id)] = true;
+  while(cur && cur.parent_id != null && out.length < 6){
+    var p = idx[String(cur.parent_id)];
+    if(!p || seen[String(p.id)]) break;
+    seen[String(p.id)] = true;
+    out.unshift(p);
+    cur = p;
+  }
+  return out;
+}
+// "Garage › Rack 2 · B-3 › Holiday bin"
+function placePath(loc, list){
+  var chain = placeChain(loc, list);
+  var parts = [];
+  for(var i = 0; i < chain.length; i++){
+    var name = String(chain[i].name || "");
+    var child = chain[i + 1];
+    if(child && child.parent_slot && placeKind(chain[i]) === "rack") name += " · " + child.parent_slot;
+    parts.push(name);
+  }
+  return parts.join(" › ");
+}
+// loc plus everything inside it (any depth). Used so scanning "Garage" lists the whole garage.
+function placeDescendantIds(id, list){
+  var all = Array.isArray(list) ? list : [];
+  var out = [String(id)], seen = {}, i = 0;
+  seen[String(id)] = true;
+  while(i < out.length && out.length < 1000){
+    var cur = out[i++];
+    all.forEach(function(l){
+      if(l && l.parent_id != null && String(l.parent_id) === cur && !seen[String(l.id)]){
+        seen[String(l.id)] = true; out.push(String(l.id));
+      }
+    });
+  }
+  return out;
+}
+// Direct children of a place, sorted by name.
+function placeChildren(id, list){
+  return (Array.isArray(list) ? list : []).filter(function(l){ return l && l.parent_id != null && String(l.parent_id) === String(id); })
+    .sort(function(a, b){ return String(a.name || "").localeCompare(String(b.name || "")); });
+}
+// Where can `loc` (or a new location of `kind`) go? Rooms are top level; racks go in rooms;
+// bins go in rooms or racks. Never itself or anything inside it.
+function allowedParents(locOrKind, list){
+  var kind = typeof locOrKind === "string" ? locOrKind : placeKind(locOrKind);
+  if(kind === "room") return [];
+  var self = typeof locOrKind === "string" ? null : locOrKind;
+  var banned = {};
+  if(self && self.id != null) placeDescendantIds(self.id, list).forEach(function(x){ banned[x] = true; });
+  return (Array.isArray(list) ? list : []).filter(function(l){
+    if(!l || banned[String(l.id)]) return false;
+    var k = placeKind(l);
+    return kind === "rack" ? k === "room" : (k === "room" || k === "rack");
+  }).sort(function(a, b){ return placePath(a, list).localeCompare(placePath(b, list)); });
+}
+// Slot keys a rack offers, matching the rack grid ("A-1", "Shelf 2-3").
+function rackSlots(rack){
+  if(!rack || placeKind(rack) !== "rack") return [];
+  var rows = Math.max(1, Math.min(8, Number(rack.rack_rows) || 3));
+  var cols = Math.max(1, Math.min(6, Number(rack.rack_cols) || 4));
+  var labels = PLACE_ROWS[rack.rack_row_style] || PLACE_ROWS.alpha;
+  var out = [];
+  for(var i = 0; i < rows; i++) for(var j = 0; j < cols; j++) out.push((labels[i] || String(i + 1)) + "-" + (j + 1));
+  return out;
+}
+// Locations sorted so containers come right before what's inside them (by full path).
+function sortByPlacePath(list){
+  var all = Array.isArray(list) ? list.slice() : [];
+  var keyed = all.map(function(l){ return { l: l, k: placePath(l, all).toLowerCase() }; });
+  keyed.sort(function(a, b){ return a.k.localeCompare(b.k); });
+  return keyed.map(function(x){ return x.l; });
+}
+// Payload for saving where a location sits. Drops an invalid parent (foreign/deleted/self/
+// wrong kind) and a slot that isn't on the chosen rack.
+function parentPayload(locOrKind, parentId, slot, list){
+  var ok = allowedParents(locOrKind, list);
+  var parent = null;
+  for(var i = 0; i < ok.length; i++) if(parentId != null && String(ok[i].id) === String(parentId)) parent = ok[i];
+  if(!parent) return { parent_id: null, parent_slot: null };
+  var s = slot && placeKind(parent) === "rack" && rackSlots(parent).indexOf(String(slot)) !== -1 ? String(slot) : null;
+  return { parent_id: parent.id, parent_slot: s };
+}
+// True once the database has the place columns (rows loaded with select("*") carry parent_id).
+// Until the staged migration is applied the app behaves exactly as before.
+function placesEnabled(list){
+  return (Array.isArray(list) ? list : []).some(function(l){ return !!l && Object.prototype.hasOwnProperty.call(l, "parent_id"); });
+}
+// Friendly text for the database's place rules (BINTROVE_PLACE:...), or null.
+function placeErrorMessage(errMsg){
+  var m = /BINTROVE_PLACE:([a-z_]+)/.exec(String(errMsg || ""));
+  if(!m) return null;
+  if(m[1] === "has_contents") return "Move what's inside first. A room or rack that holds things can't become a bin.";
+  if(m[1] === "parent") return "That room or rack no longer exists. Pick another spot.";
+  return "That spot can't hold this. Rooms hold racks and bins, and racks hold bins.";
+}
+// END_PLACE_HELPERS
+
 // Load this household's bins (BinTrove). Bins made by older phone builds have no vertical,
 // so we don't filter on it here.
 function useBins(userId, enabled){
@@ -1008,7 +1127,7 @@ function useBins(userId, enabled){
   const [loaded, setLoaded] = useState(false);
   const reload = useCallback(()=>{
     if(!enabled || !userId) return;
-    SB.from("storage_locations").select("id,name,code,description").eq("org_id", userId).order("name")
+    SB.from("storage_locations").select("*").eq("org_id", userId).order("name")
       .then(({data}) => { setBins(data||[]); setLoaded(true); });
   }, [userId, enabled]);
   useEffect(()=>{ reload(); }, [reload]);
@@ -1021,16 +1140,21 @@ function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?"})
   const [newName, setNewName] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const [where, setWhere] = useState("");
+  // Rooms › racks › bins: once the database has the place columns, a new bin can go into a room/rack.
+  const parents = placesEnabled(bins) ? allowedParents("bin", bins) : [];
+  const choices = sortByPlacePath(bins);
   const saveNew = async () => {
     if(!newName.trim() || saving) return;
     setSaving(true); setErr("");
+    const extra = parents.length && where ? parentPayload("bin", where, null, bins) : {};
     const {data, error} = await SB.from("storage_locations")
-      .insert({org_id:userId, vertical:"home", name:newName.trim()}).select("id,name,code,description").single();
+      .insert(Object.assign({org_id:userId, vertical:"home", name:newName.trim()}, extra)).select("*").single();
     setSaving(false);
-    if(error){ setErr(capMessage(error.message) || "Couldn't add that bin — please try again."); return; }
+    if(error){ setErr(capMessage(error.message) || placeErrorMessage(error.message) || "Couldn't add that bin — please try again."); return; }
     if(data){
       setBins(prev => [...prev, data].sort((a,b)=>a.name.localeCompare(b.name)));
-      onChoose(data); setNewName(""); setAdding(false);
+      onChoose(data); setNewName(""); setWhere(""); setAdding(false);
     }
   };
   return h("div",{className:"fg bin-picker",style:{background:"rgba(28,158,143,.08)",border:"1px solid rgba(28,158,143,.35)",borderRadius:10,padding:"10px 12px",marginBottom:14}},
@@ -1038,12 +1162,16 @@ function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?"})
     h("select",{id:"bt-which-bin",className:"fs",value:binId||"",
       onChange:e=>{ const v=e.target.value; if(v==="__add__"){ setAdding(true); return; } setAdding(false); onChoose(bins.find(b=>String(b.id)===v)||null); }},
       h("option",{value:""},bins.length?"Not in a bin yet":"No bins yet"),
-      bins.map(b=>h("option",{key:b.id,value:b.id},"📦 "+b.name+(b.code?" ("+b.code+")":""))),
+      choices.map(b=>h("option",{key:b.id,value:b.id},placeIcon(b)+" "+placePath(b,bins)+(b.code?" ("+b.code+")":""))),
       h("option",{value:"__add__"},"+ New bin…")
     ),
     adding && h("div",{style:{display:"flex",gap:8,marginTop:8}},
       h("input",{className:"fi",placeholder:"Bin name — e.g. Garage Shelf B",value:newName,autoFocus:true,style:{flex:1},
         onChange:e=>setNewName(e.target.value),onKeyDown:e=>{ if(e.key==="Enter"){ e.preventDefault(); saveNew(); } }}),
+      parents.length>0 && h("select",{className:"fs bt-new-bin-where","aria-label":"Where is the new bin?",value:where,style:{flex:1,minWidth:0},onChange:e=>setWhere(e.target.value)},
+        h("option",{value:""},"Where? (optional)"),
+        parents.map(p=>h("option",{key:p.id,value:p.id},placeIcon(p)+" "+placePath(p,bins)))
+      ),
       h("button",{className:"btn btn-gold",disabled:saving||!newName.trim(),onClick:saveNew},saving?"…":"Add"),
       h("button",{className:"btn btn-ghost",onClick:()=>{ setAdding(false); setNewName(""); setErr(""); }},"✕")
     ),
@@ -2046,15 +2174,22 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
   const [bins] = useBins(userId, IS_BINTROVE);
   const [binF, setBinF] = useState("all");
   const selBin = bins.find(b=>String(b.id)===String(binF)) || null;
+  // Rooms › racks › bins: a room or rack shows everything inside it; pills list top-level places.
+  const placesOn = placesEnabled(bins);
+  const binScope = binF!=="all" && binF!=="none" ? placeDescendantIds(binF, bins) : [];
+  const pillBins = placesOn ? sortByPlacePath(bins).filter(b=>placeChain(b,bins).length===1) : bins;
+  const pillOn = k => binF===k || (placesOn && k!=="all" && k!=="none" && placeDescendantIds(k,bins).indexOf(String(binF))!==-1);
+  const selKind = selBin ? placeKind(selBin) : "bin";
+  const selKids = selBin && placesOn ? placeChildren(selBin.id, bins) : [];
 
   const filtered = useMemo(()=>{
     let f=items;
     if(IS_BINTROVE && binF==="none") f=f.filter(i=>!i.location_id);
-    else if(IS_BINTROVE && binF!=="all") f=f.filter(i=>String(i.location_id||"")===String(binF));
+    else if(IS_BINTROVE && binF!=="all") f=f.filter(i=>i.location_id!=null && binScope.indexOf(String(i.location_id))!==-1);
     if(search){const q=search.toLowerCase();f=f.filter(i=>i.name.toLowerCase().includes(q)||(i.location||"").toLowerCase().includes(q)||(i.notes||"").toLowerCase().includes(q));}
     if(catF!=="all") f=f.filter(i=>i.category===catF);
     return f;
-  },[items,search,catF,binF]);
+  },[items,search,catF,binF,bins]);
 
   const SubBar = ()=> IS_BINTROVE ? null : h("div",{style:{display:"flex",gap:6,margin:"0 0 10px"}},
     [["items","Items"],["rentals","Rentals"],["loans","Borrowed & Lent"]].map(([k,l])=>h("button",{key:k,onClick:()=>setSub(k),
@@ -2083,14 +2218,20 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
       ),
       // BinTrove: bin pills (browse a bin, then fill it)
       IS_BINTROVE && bins.length>0 && h("div",{className:"bin-pills",style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},
-        [["all","All bins"],...bins.map(b=>[String(b.id),"📦 "+b.name]),["none","Not in a bin"]].map(([k,l])=>h("button",{key:k,
+        [["all","All bins"],...pillBins.map(b=>[String(b.id),placeIcon(b)+" "+b.name]),["none","Not in a bin"]].map(([k,l])=>h("button",{key:k,
           style:{flexShrink:0,padding:"5px 12px",borderRadius:20,border:"1.5px solid",fontFamily:"'DM Sans',sans-serif",fontSize:12,fontWeight:700,cursor:"pointer",
-            background:binF===k?"var(--gold)":"var(--card)",color:binF===k?"#1a1000":"var(--muted)",borderColor:binF===k?"var(--gold)":"var(--border)"},
+            background:pillOn(k)?"var(--gold)":"var(--card)",color:pillOn(k)?"#1a1000":"var(--muted)",borderColor:pillOn(k)?"var(--gold)":"var(--border)"},
           onClick:()=>setBinF(k)},l))
       ),
       IS_BINTROVE && selBin && h("div",{className:"bin-banner",style:{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",marginBottom:8,borderRadius:10,background:"rgba(28,158,143,.08)",border:"1px solid rgba(28,158,143,.35)"}},
-        h("div",{style:{flex:1,fontSize:13}},h("b",null,selBin.name)," · ",filtered.length," item",filtered.length!==1?"s":""),
-        h("button",{className:"btn btn-gold bt-fill-bin",style:{padding:"6px 12px",fontSize:13},onClick:()=>onAddItem(selBin)},"＋ Add items to this bin")
+        h("div",{style:{flex:1,fontSize:13}},
+          h("b",{className:"bt-place-path"},placesOn?placePath(selBin,bins):selBin.name)," · ",filtered.length," item",filtered.length!==1?"s":"",
+          selKids.length>0 && h("div",{className:"bt-place-children",style:{display:"flex",gap:6,flexWrap:"wrap",marginTop:6}},
+            selKids.map(c=>h("button",{key:c.id,className:"btn btn-ghost",style:{padding:"3px 9px",fontSize:12},onClick:()=>setBinF(String(c.id))},
+              placeIcon(c)+" "+c.name+(c.parent_slot?" · "+c.parent_slot:""))))
+        ),
+        h("button",{className:"btn btn-gold bt-fill-bin",style:{padding:"6px 12px",fontSize:13},onClick:()=>onAddItem(selBin)},
+          selKind==="room"?"＋ Add items to this room":selKind==="rack"?"＋ Add items to this rack":"＋ Add items to this bin")
       ),
       // Cat filter pills
       h("div",{style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},

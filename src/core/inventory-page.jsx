@@ -15,6 +15,7 @@ import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../li
 import { CSVImport } from "./marketplace.jsx";
 import { ItemForm, ItemDetail, uploadPhoto } from "./items.jsx";
 import { recallBin, pickDefaultBin, rememberBin } from "./bin-link.js";
+import { placeDescendantIds, placePath, placeKind, placeIcon, placeChildren } from "./place-tree.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
@@ -78,6 +79,19 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       if (onDeepLinkConsumed) onDeepLinkConsumed();
     })();
   }, [deepLinkLocationId]);
+  // BinTrove places: scanning a room or rack lists everything inside it (its racks and bins too).
+  const [placeList, setPlaceList] = useState([]);
+  useEffect(()=>{
+    if(!IS_BINTROVE || !userId || locFilter==="all") return;
+    let alive=true;
+    SB.from("storage_locations").select("*").eq("org_id", userId)
+      .then(({data})=>{ if(alive && data) setPlaceList(data); });
+    return ()=>{alive=false;};
+  }, [userId, locFilter]);
+  const scopeIds = IS_BINTROVE && locFilter!=="all" ? placeDescendantIds(locFilter, placeList) : null;
+  const scopeKey = scopeIds ? scopeIds.join(",") : "";
+  const curPlace = IS_BINTROVE && locFilter!=="all" ? (placeList.find(l=>String(l.id)===String(locFilter))||null) : null;
+  const curKind = curPlace ? placeKind(curPlace) : "bin";
 
   // Consume category deep link from dashboard Browse by Category
   useEffect(()=>{
@@ -275,7 +289,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     if(availF!=="all") q=q.eq("avail",availF);
     if(mktF!=="all") q=q.eq("mkt",mktF);
     if(tagF.size) q=q.contains("tags",[...tagF]);
-    if(locFilter!=="all") q=q.eq("location_id",locFilter);
+    if(locFilter!=="all") q=(scopeIds&&scopeIds.length>1)?q.in("location_id",scopeIds):q.eq("location_id",locFilter);
     if(sortBy==="name") q=q.order("name",{ascending:true});
     else if(sortBy==="location") q=q.order("location",{ascending:true,nullsFirst:false}).order("item_number",{ascending:true,nullsFirst:false});
     else if(sortBy==="number") q=q.order("item_number",{ascending:true,nullsFirst:false}).order("display_id",{ascending:true});
@@ -295,7 +309,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     })();
     return ()=>{alive=false;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,sortBy,reloadKey,deptF,vVertical,multiV]);
+  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,scopeKey,sortBy,reloadKey,deptF,vVertical,multiV]);
   const loadMore=async()=>{
     if(loadingMore) return; setLoadingMore(true);
     const {data,error}=await buildQuery(false).range(rows.length,rows.length+PAGE-1);
@@ -486,14 +500,24 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     {upgradeReason&&<UpgradePrompt reason={upgradeReason} onClose={()=>setUpgradeReason(null)} userId={userId} userEmail={org?.email}/>}
     {locFilter!=="all"&&locFilterName&&(
       <div style={{display:"flex",alignItems:"center",gap:10,background:"rgba(232,184,93,.1)",border:"1px solid rgba(232,184,93,.3)",borderRadius:8,padding:"10px 14px",marginBottom:12}}>
-        <span style={{fontSize:20}}>📦</span>
+        <span style={{fontSize:20}}>{curPlace?placeIcon(curPlace):"📦"}</span>
         <div style={{flex:1}}>
-          <div style={{fontWeight:700,fontSize:14,color:"var(--goldink)"}}>{locFilterName.name}{locFilterName.code?` · ${locFilterName.code}`:""}</div>
-          <div style={{fontSize:12,color:"var(--t2)",marginTop:1}}>{total} item{total!==1?"s":""} in this location</div>
+          <div style={{fontWeight:700,fontSize:14,color:"var(--goldink)"}} data-testid={IS_BINTROVE?"bt-place-path":undefined}>{curPlace?placePath(curPlace,placeList):locFilterName.name}{locFilterName.code?` · ${locFilterName.code}`:""}</div>
+          <div style={{fontSize:12,color:"var(--t2)",marginTop:1}}>{total} item{total!==1?"s":""} {IS_BINTROVE?(curKind==="room"?"in this room, including its racks and bins":curKind==="rack"?"on this rack, including its bins":"in this bin"):"in this location"}</div>
+          {curPlace&&curKind!=="bin"&&placeChildren(curPlace.id,placeList).length>0&&(
+            <div data-testid="bt-place-children" style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:6}}>
+              {placeChildren(curPlace.id,placeList).map(c=>(
+                <button key={c.id} className="btn btn-o btn-sm" style={{fontSize:11,padding:"3px 9px"}}
+                  onClick={()=>{setLocFilter(String(c.id));setLocFilterName({name:c.name,code:c.code,description:c.description});}}>
+                  {placeIcon(c)} {c.name}{c.parent_slot?` · ${c.parent_slot}`:""}
+                </button>
+              ))}
+            </div>
+          )}
           {locFilterName.description&&<div style={{fontSize:11,color:"var(--t3)",marginTop:1,fontStyle:"italic"}}>{locFilterName.description}</div>}
         </div>
         {IS_BINTROVE&&canAdd&&<button className="btn btn-g btn-sm" data-testid="bt-fill-bin" style={{whiteSpace:"nowrap"}}
-          onClick={()=>{setFillBin(locFilter);setActive(null);setModal("a");}}>＋ Add items to this bin</button>}
+          onClick={()=>{setFillBin(locFilter);setActive(null);setModal("a");}}>＋ Add items {curKind==="room"?"to this room":curKind==="rack"?"to this rack":"to this bin"}</button>}
         <button onClick={()=>{setLocFilter("all");setLocFilterName(null);}} style={{background:"none",border:"1px solid rgba(232,184,93,.3)",borderRadius:6,color:"var(--t2)",padding:"4px 10px",cursor:"pointer",fontSize:12,fontFamily:"inherit",whiteSpace:"nowrap"}}>Show All</button>
       </div>
     )}
