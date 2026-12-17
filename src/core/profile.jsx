@@ -5,6 +5,7 @@ import { geocodeLocation } from "../lib/geo.js";
 import { APP_URL } from "./config.js";
 import { getPointsName } from "./helpers.js";
 import { getExchangeName } from "../lib/verticals.js";
+import { WebsiteEmbedCard } from "./website-embed.jsx";
 
 // Public org profile editor page — extracted from App.jsx.
 
@@ -150,6 +151,10 @@ export function OrgProfilePage({ userId, org, setOrg, plan, items }) {
             {f.profile_public ? "🌐 Public" : "🔒 Private"}
           </button>
         </div>
+
+        {/* Website embed code (widget.js) */}
+        <WebsiteEmbedCard appUrl={APP_URL} exchangeName={getExchangeName(org?.vertical)} slug={org?.slug}
+          isPublic={!!f.profile_public} isPro={plan !== "free"} listedCount={listed} />
 
         {/* Profile preview card */}
         {!editing && (

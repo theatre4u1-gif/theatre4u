@@ -435,17 +435,29 @@ export function PublicOrgPage({ slug }) {
 
   useEffect(()=>{
     (async()=>{
-      const { data: orgData, error } = await SB.from("orgs")
-        .select("id,name,type,location,bio,email,phone,website,facebook,instagram,logo_url,founded_year,student_count,profile_public,label_prefix,director_name,director_title")
-        .eq("slug", slug).eq("profile_public", true).single();
+      // Logged-out visitors may only read a fixed set of org/item columns; asking
+      // for any other column makes the whole request fail ("Profile Not Found").
+      // get_public_org returns only public profiles, with the curated public fields.
+      const { data: rows, error } = await SB.rpc("get_public_org", { p_slug: slug });
+      let orgData = Array.isArray(rows) ? rows[0] : rows;
       if (error || !orgData) { setErr("Program not found or profile is private."); return; }
+      // Signed-in viewers can read a few more profile fields; best effort only.
+      try {
+        const { data: { session } } = await SB.auth.getSession();
+        if (session) {
+          const { data: extra } = await SB.from("orgs")
+            .select("phone,label_prefix,director_name,director_title").eq("id", orgData.id).maybeSingle();
+          if (extra) orgData = { ...orgData, ...extra };
+        }
+      } catch(e) {}
       setOrg(orgData);
+      // Only publicly readable item columns. Items a teacher has not approved yet
+      // are hidden by row security (visitors cannot read review_status).
       const { data: listed } = await SB.from("items")
         .select("id,name,category,img,mkt,rent,sale,avail,condition,display_id,location")
         .eq("org_id", orgData.id)
-        .neq("mkt", "Not Listed")
+        .not("mkt", "in", '("Not Listed","Private")')
         .eq("avail", "In Stock")
-        .eq("review_status", "approved")  // never surface pending student items publicly
         .limit(24);
       setItems(listed || []);
     })();
