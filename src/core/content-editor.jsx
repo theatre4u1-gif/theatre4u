@@ -4,7 +4,7 @@
 // Tables: site_content (cvalue = published, draft = working) + site_theme (theme / draft_theme).
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
-import { DEFAULT_FEATURES, DEFAULT_STEPS, DEFAULT_SOCIAL, DEFAULT_STORY_STATS, parseFeatures } from "../lib/landing-defaults.js";
+import { DEFAULT_FEATURES, DEFAULT_STEPS, DEFAULT_SOCIAL, DEFAULT_STORY_STATS, HERO_COPY, parseFeatures } from "../lib/landing-defaults.js";
 
 const DOORS = [
   { id: "theatre4u",   label: "Theatre4u" },
@@ -16,10 +16,12 @@ const DOORS = [
 const DOOR_DEFAULTS = {
   theatre4u: {
     logo: "/logo-theatre4u.svg",
-    "landing.hero.eyebrow":     "🎭 The Platform for Theatre Programs",
-    "landing.hero.headline":    "Everything your theatre program needs — in one place",
-    "landing.hero.subhead":     "Know what you have. Find what you need. Built specifically for theatre programs of every size.",
-    "landing.hero.cta_label":   "Get Started Free — No credit card →",
+    // Hero copy comes from HERO_COPY (the home page's default audience); /schools etc. are not editable here.
+    "landing.hero.eyebrow":     HERO_COPY.theatre4u.default.eyebrow,
+    "landing.hero.headline":    HERO_COPY.theatre4u.default.headline + " " + HERO_COPY.theatre4u.default.gold,
+    heroGold:                   HERO_COPY.theatre4u.default.gold,
+    "landing.hero.subhead":     HERO_COPY.theatre4u.default.subhead,
+    "landing.hero.cta_label":   "Start free — no credit card →",
     "landing.hero.bg_image":    "https://images.unsplash.com/photo-1503095396549-807759245b35?w=1600&h=900&fit=crop&auto=format&q=82",
     "landing.features.eyebrow": "What Theatre4u™ does",
     "landing.features.heading": "Built for busy drama directors",
@@ -48,10 +50,11 @@ const DOOR_DEFAULTS = {
   },
   artstracker: {
     logo: "/logo-artstracker.png",
-    "landing.hero.eyebrow":     "🎨 The Platform for Arts & Activity Programs",
-    "landing.hero.headline":    "Everything your program needs — in one place",
-    "landing.hero.subhead":     "For theatre, music, dance, and visual arts — and any program that needs to keep track of what it owns. Know what you have, find what you need, and share with programs near you.",
-    "landing.hero.cta_label":   "Get Started Free — No credit card →",
+    "landing.hero.eyebrow":     HERO_COPY.artstracker.default.eyebrow,
+    "landing.hero.headline":    HERO_COPY.artstracker.default.headline + " " + HERO_COPY.artstracker.default.gold,
+    heroGold:                   HERO_COPY.artstracker.default.gold,
+    "landing.hero.subhead":     HERO_COPY.artstracker.default.subhead,
+    "landing.hero.cta_label":   "Start free — no credit card →",
     "landing.hero.bg_image":    "https://images.unsplash.com/photo-1503095396549-807759245b35?w=1600&h=900&fit=crop&auto=format&q=82",
     "landing.features.eyebrow": "What ArtsTracker does",
     "landing.features.heading": "Built for busy program directors",
@@ -144,13 +147,15 @@ const THEME_FIELDS = [
 
 // Reorderable / hideable landing-page sections (must match the ids used in src/core/public.jsx).
 const LAYOUT_SECTIONS = [
-  { id: "hero",       label: "Hero" },
-  { id: "social",     label: "Feature strip" },
-  { id: "features",   label: "Features" },
-  { id: "howitworks", label: "How it works" },
-  { id: "pricing",    label: "Pricing" },
-  { id: "finalcta",   label: "Closing call-to-action" },
-  { id: "story",      label: "Our Story" },
+  { id: "hero",         label: "Hero" },
+  { id: "audience",     label: "Who is it for? (audience cards)" },
+  { id: "testimonials", label: "Testimonials" },
+  { id: "features",     label: "Features" },
+  { id: "howitworks",   label: "How it works" },
+  { id: "pricing",      label: "Pricing" },
+  { id: "finalcta",     label: "Closing call-to-action" },
+  { id: "story",        label: "Our Story" },
+  { id: "social",       label: "Feature strip (hidden unless turned on)" },
 ];
 const DEFAULT_ORDER = LAYOUT_SECTIONS.map(s => s.id);
 const LAYOUT_KEYS = ["landing.layout.order", ...LAYOUT_SECTIONS.map(s => "landing.section." + s.id + ".show")];
@@ -170,8 +175,9 @@ const S = {
   note:  { fontSize: 11.5, color: "#999", marginTop: 8, lineHeight: 1.5 },
 };
 
-const isShown = (v) => (v || "1") !== "0"; // announcement bar defaults to shown when unset
-const GOLD_TAIL = "in one place"; // default headlines end with this; the live site renders it in gold
+const isShown = (v) => (v || "1") !== "0"; // checkboxes default to shown when unset (except the announcement bar, see isOnByDefault)
+// The announcement bar is now OFF unless explicitly turned on ("1"); other checkboxes stay on by default.
+const isOnByDefault = (key) => key !== "landing.announcement.show";
 
 // Live preview of the landing hero — mirrors the real landing (src/core/public.jsx) as closely as
 // possible so edits show true-to-life. Uses the draft values + theme + this door's real defaults.
@@ -183,7 +189,7 @@ function HeroPreview({ vals, theme, def }) {
   // Match the live site: default headline puts the trailing "in one place" in gold; a custom one is plain white.
   const headline = customHeadline
     ? <span>{customHeadline}</span>
-    : <span>{def["landing.hero.headline"].slice(0, -GOLD_TAIL.length)}<span style={{ color: gold }}>{GOLD_TAIL}</span></span>;
+    : <span>{def["landing.hero.headline"].slice(0, -def.heroGold.length)}<span style={{ color: gold }}>{def.heroGold}</span></span>;
   const bg = v("landing.hero.bg_image");
   return (
     <div style={{ position: "relative", background: "radial-gradient(ellipse 90% 60% at 50% 30%, #241009, #150a05 70%, #0d0705)", borderRadius: 12, padding: "26px 22px 30px", textAlign: "center", overflow: "hidden", color: "#fff", fontFamily: "'DM Sans',-apple-system,sans-serif" }}>
@@ -191,17 +197,13 @@ function HeroPreview({ vals, theme, def }) {
       {bg && <div aria-hidden="true" style={{ position: "absolute", inset: 0, backgroundImage: 'url("' + bg + '")', backgroundSize: "cover", backgroundPosition: "center", opacity: .2, pointerEvents: "none" }} />}
       {bg && <div aria-hidden="true" style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom,rgba(13,10,8,.7),rgba(13,10,8,.5) 50%,rgba(13,10,8,.95))", pointerEvents: "none" }} />}
       <div style={{ position: "relative", zIndex: 1 }}>
-      {/* logo in a cream oval glow */}
-      <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", height: 96, marginBottom: 10 }}>
-        <div aria-hidden="true" style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: "94%", height: 118, borderRadius: "50%", background: "radial-gradient(ellipse at 50% 50%, rgba(250,244,232,.97) 0%, rgba(249,242,227,.95) 62%, rgba(243,221,165,.45) 80%, rgba(234,193,108,.14) 89%, transparent 94%)", filter: "blur(1px)" }} />
-        <img src={def.logo} alt="" style={{ position: "relative", zIndex: 1, maxWidth: "74%", maxHeight: 82, objectFit: "contain" }} />
-      </div>
+      {/* (the live hero no longer repeats the big logo; the nav bar carries the brand) */}
       {/* eyebrow pill */}
       <div style={{ marginBottom: 9 }}>
         <span style={{ display: "inline-block", padding: "4px 13px", background: "rgba(212,168,67,.15)", border: "1px solid rgba(212,168,67,.3)", borderRadius: 20, fontSize: 10, fontWeight: 700, color: gold, textTransform: "uppercase", letterSpacing: 1 }}>{v("landing.hero.eyebrow")}</span>
       </div>
       {/* announcement (beta) ribbon */}
-      {isShown(vals["landing.announcement.show"]) && (
+      {vals["landing.announcement.show"] === "1" && (vals["landing.announcement.text"] || "").trim() && (
         <div style={{ marginBottom: 14 }}>
           <span style={{ display: "inline-block", padding: "5px 14px", background: "rgba(76,175,80,.13)", border: "1px solid rgba(76,175,80,.4)", borderRadius: 20, fontSize: 11.5, fontWeight: 700, color: "#82d68c" }}>{v("landing.announcement.text")}</span>
         </div>
@@ -347,7 +349,8 @@ export function ContentBrandEditor({ userId }) {
     const valid = saved.filter(id => DEFAULT_ORDER.includes(id));
     return [...valid, ...DEFAULT_ORDER.filter(id => !valid.includes(id))];
   })();
-  const sectionShown = (id) => (dc("landing.section." + id + ".show") || "1") !== "0";
+  // The feature strip is hidden on the live page unless explicitly turned on; every other section is shown unless turned off.
+  const sectionShown = (id) => id === "social" ? dc("landing.section.social.show") === "1" : (dc("landing.section." + id + ".show") || "1") !== "0";
   const moveSection = (id, dir) => {
     const arr = layoutOrder.slice(); const i = arr.indexOf(id); const j = i + dir;
     if (j < 0 || j >= arr.length) return;
@@ -543,7 +546,7 @@ export function ContentBrandEditor({ userId }) {
       );
     }
     if (f.type === "checkbox") {
-      const on = isShown(dc(f.key));
+      const on = isOnByDefault(f.key) ? isShown(dc(f.key)) : dc(f.key) === "1";
       return (
         <label style={{ display: "flex", alignItems: "center", gap: 9, cursor: "pointer", fontSize: 14, fontWeight: 600, color: "#444" }}>
           <input type="checkbox" checked={on} onChange={e => setDC(f.key, e.target.checked ? "1" : "0")} style={{ width: 17, height: 17, cursor: "pointer" }} />
