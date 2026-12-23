@@ -14,14 +14,14 @@ import { BG, usp } from "../lib/backgrounds.js";
 import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../lib/verticals.js";
 import { CSVImport } from "./marketplace.jsx";
 import { ItemForm, ItemDetail, uploadPhoto } from "./items.jsx";
-import { recallBin, pickDefaultBin, rememberBin } from "./bin-link.js";
+import { recallBin, pickDefaultBin, rememberBin, capMessage } from "./bin-link.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
 import { RentalsPage } from "./rentals.jsx";
 import { UpgradePrompt } from "./billing.jsx";
 
-export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null}){
+export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null}){
     const[upgradeReason,setUpgradeReason]=useState(null);
   // Well-timed free→paid nudge: shows once a free user has added enough items to have felt
   // the value (the activation milestone), but before the hard cap. Dismissible per session so
@@ -129,6 +129,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const[tagsOpen,setTagsOpen]=useState(false); // collapse the tag filter cloud by default
   // Mobile home "Add an item" button: when the signal bumps, open the Add form.
   useEffect(()=>{ if(openAddSignal>0 && canAdd){ setActive(null); setModal("a"); } },[openAddSignal]);
+  useEffect(()=>{ if(openScanSignal>0 && canAdd){ if(scanEnabled) setShowBatch(true); else { setActive(null); setModal("a"); } } },[openScanSignal]);
   // Scanned item QR → open that item's detail in-app (match by display_id or id).
   const [scanMsg,setScanMsg]=useState("");
   useEffect(()=>{
@@ -990,6 +991,18 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
       .then(({ data }) => { if (!live) return; const list = data || []; setBins(list); setBinId(pickDefaultBin(list, presetBinId, recallBin(userId))); });
     return () => { live = false; };
   }, [userId, vertical, presetBinId]);
+  // New households have no bins yet, so a bin can be made right here.
+  const [newBin, setNewBin] = useState(null);   // null = closed, otherwise the name being typed
+  const [savingBin, setSavingBin] = useState(false);
+  const createBin = async () => {
+    const name = (newBin || "").trim();
+    if (!name || savingBin) return;
+    setSavingBin(true);
+    const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical, name }).select("id,name,code").single();
+    setSavingBin(false);
+    if (error || !data) { alert(capMessage(error?.message) || "Couldn't make that bin. Please try again."); return; }
+    setBins(p => [...p, data]); setBinId(String(data.id)); setNewBin(null);
+  };
   const [img, setImg] = useState(null);
   const [rows, setRows] = useState([]);         // [{keep,name,category,condition,qty,est_value,notes,confidence}]
   const [err, setErr] = useState("");
@@ -1033,6 +1046,27 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     } catch (e) { setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
   };
 
+  const binPicker = IS_BINTROVE ? (
+    <div style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
+      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>Put these in:</label>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => setBinId(e.target.value)}>
+          <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
+          {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
+        </select>
+        {newBin === null && <button type="button" className="btn btn-o btn-sm" data-testid="bt-batch-newbin" onClick={() => setNewBin("")}>+ New bin</button>}
+      </div>
+      {newBin !== null && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          <input className="fi" aria-label="New bin name" autoFocus style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Tree" value={newBin}
+            onChange={e => setNewBin(e.target.value)} onKeyDown={e => { if (e.key === "Enter") createBin(); }} />
+          <button type="button" className="btn btn-g btn-sm" onClick={createBin} disabled={!newBin.trim() || savingBin}>{savingBin ? "Saving…" : "Add bin"}</button>
+          <button type="button" className="btn btn-o btn-sm" onClick={() => setNewBin(null)}>Cancel</button>
+        </div>
+      )}
+    </div>
+  ) : null;
+
   const updRow = (i, k, v) => setRows(p => p.map((r, idx) => idx === i ? { ...r, [k]: v } : r));
   const keptCount = rows.filter(r => r.keep).length;
 
@@ -1052,13 +1086,14 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
       if (IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
       for (const r of rows) {
         if (!r.keep || !r.name.trim()) continue;
-        await onAdd({
+        const saved = await onAdd({
           ...(bin ? { location_id: bin.id, location: bin.name || "" } : {}),
           id: uid(), name: r.name.trim(), category: r.category, condition: r.condition,
           qty: parseInt(r.qty, 10) || 1, notes: r.notes || "", img: (r.img || img), images: (r.img || img) ? [r.img || img] : [],
           purchase_cost: (r.est_value != null ? r.est_value : ""), avail: "In Stock", mkt: "Not Listed",
           added: new Date().toISOString(), review_status: "approved",
         });
+        if (IS_BINTROVE && !saved) break;   // plan limit or save error: already explained once
       }
     } catch (e) {}
     setAdding(false);
@@ -1075,7 +1110,10 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
         <div style={body}>
           {step === "photo" && (
             <div>
-              <p style={{ fontSize: 14, color: MUT, lineHeight: 1.6, marginTop: 0 }}>Take one photo of several things at once — a shelf, a drawer, a rack of costumes, a pile of props. It lists each item it sees and you pick what to add. One photo uses one scan.</p>
+              <p style={{ fontSize: 14, color: MUT, lineHeight: 1.6, marginTop: 0 }}>{IS_BINTROVE
+                ? "Pick a bin, then take one photo of what's going in it. Spread things out a little so each one shows. You check the list before anything is saved. One photo uses one scan."
+                : "Take one photo of several things at once — a shelf, a drawer, a rack of costumes, a pile of props. It lists each item it sees and you pick what to add. One photo uses one scan."}</p>
+              {binPicker}
               {err && <div style={{ background: "#fff4f4", border: "1px solid #e0a0a0", borderRadius: 8, padding: "10px 12px", fontSize: 13, color: "#8a2a2a", marginBottom: 12 }}>{err}</div>}
               <button className="btn btn-g" onClick={() => fileRef.current && fileRef.current.click()}>📸 Take / choose photo</button>
               <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={e => runScan(e.target.files && e.target.files[0])} />
@@ -1096,15 +1134,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
                   {info && info.limit != null && <div style={{ color: MUT, marginTop: 4 }}>{Math.max(0, info.limit - info.used)} scans left this period.</div>}
                 </div>
               </div>
-              {IS_BINTROVE && (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-                  <label htmlFor="bt-batch-bin" style={{ fontSize: 13, fontWeight: 700, color: TEAL_D }}>Put these in:</label>
-                  <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 200px" }} value={binId} onChange={e => setBinId(e.target.value)}>
-                    <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
-                    {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
-                  </select>
-                </div>
-              )}
+              {binPicker}
               <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid " + LINE, borderRadius: 10 }}>
                 {rows.map((r, i) => (
                   <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "10px 12px", borderBottom: i < rows.length - 1 ? "1px solid " + LINE : "none", opacity: r.keep ? 1 : .5 }}>

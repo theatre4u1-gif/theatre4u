@@ -23,6 +23,7 @@ import { FundingPage } from "./funding.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
 import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBTITLE, APP_EMAIL, APP_URL, ADMIN_EMAILS, isAdminEmail, ADMIN_EMAIL, LOGO_ICON, FAVICON, TOUCH_ICON, LOGO_FULL, LOGO_MARK, SUPABASE_URL } from "./config.js";
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
+import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
 import { BlackFridayBar } from "./blackfriday.jsx";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
@@ -118,6 +119,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [plan,setPlanState] = useState("free"); // derived from org.plan
   const [page,setPage]     = useState("dashboard");
   const [addSignal,setAddSignal] = useState(0); // bump to auto-open the Add-Item form on the inventory page
+  const [scanSignal,setScanSignal] = useState(0); // BinTrove: bump to auto-open "Scan several items" there
   const [deepLinkItem,setDeepLinkItem] = useState(null); // scanned item id → open its detail in-app
   const [legalPage,setLegalPage] = useState(null);
   const [mob,setMob]       = useState(false);
@@ -222,7 +224,11 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   useEffect(()=>{
     if(!loaded || !IS_BINTROVE) return;
     let flag=null; try{ flag=sessionStorage.getItem("bt_open_add_first"); }catch(e){}
-    if(flag){ try{ sessionStorage.removeItem("bt_open_add_first"); }catch(e){} setPage("inventory"); setAddSignal(n=>n+1); }
+    if(flag){
+      try{ sessionStorage.removeItem("bt_open_add_first"); }catch(e){}
+      setPage("inventory");
+      if(flag==="scan") setScanSignal(n=>n+1); else setAddSignal(n=>n+1);
+    }
   },[loaded]);
 
   // ── On load: if ?signin=1 or ?signup=1 in URL, open auth modal immediately ──
@@ -381,8 +387,6 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
-          try { if(window.gtag) window.gtag('event','sign_up',{ method:'account', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
-          try { if(IS_BINTROVE) sessionStorage.setItem("bt_open_add_first","1"); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
         }
         const { count: facCount } = await SB.from("district_members")
@@ -409,6 +413,12 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         setActiveVertical(_poolSafe.includes(_savedV) ? _savedV
           : ((_memberVerticals && _memberVerticals.length) ? _poolSafe[0] : (orgData.vertical || _poolSafe[0] || "theatre")));
       } else { setPlanState(effectivePlan); }
+      // BinTrove: first load of a brand-new household. A database trigger creates the org with
+      // the login, so this (not the "no org" branch above) is where every new home passes through.
+      if(IS_BINTROVE && orgData && !realMembership && isBrandNew(orgData.created_at)){
+        startFirstRun(orgData.id);
+        recordSignup(SB, orgData.id, user.app_metadata?.provider || "email");
+      }
       // OAuth (Google) login tracking — the password path logs at sign-in; OAuth redirects skip
       // it, so log here once per OAuth round-trip. Uses the same record_login RPC (owners + members).
       try{
@@ -427,7 +437,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 method:"POST", headers:{"Content-Type":"application/json"},
                 body:JSON.stringify({org_id:orgData.id, org_email:orgData.email, is_team_member:false}),
               }).catch(()=>{});
-              try { if(window.gtag) window.gtag('event','sign_up',{ method:'google', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
+              try { if(window.gtag && !IS_BINTROVE) window.gtag('event','sign_up',{ method:'google', brand: IS_BINTROVE?'bintrove':(IS_THEATRE4U?'theatre4u':'artstracker') }); } catch(e){}
             }
           }catch(_){}
         }
@@ -1296,7 +1306,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="dashboard"   && (IS_BINTROVE
                     ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }}/>
                     : <Dashboard   items={vItems} org={viewOrg} plan={plan} pointBalance={creditBalance} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} goMarketplace={()=>nav("marketplace")} goCommunity={()=>nav("community")} goProfile={()=>nav("profile")} goPoints={()=>nav("points")}/>)}
-                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }}/>}
+                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }}/>}
                   {page==="inventory"   && activeSchool && (
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>

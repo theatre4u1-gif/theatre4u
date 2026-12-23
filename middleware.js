@@ -126,6 +126,8 @@ export default function middleware(request) {
   if (path === '/app') return rewrite(new URL('/app.html', request.url));
   // Let vercel.json / static files handle these pretty URLs
   if (path === '/join' || path.startsWith('/org/') || path === '/booth' || path === '/blog' || path.startsWith('/blog/')) return next();
+  // BinTrove's seasonal landing page: same app, its own link preview.
+  if (isBinTrove && /^\/holiday\/?$/i.test(path)) return rewrite(new URL('/home-bintrove-holiday.html', request.url));
   const file = isBinTrove ? '/home-bintrove.html' : host.includes('artstracker') ? '/home-artstracker.html' : '/home-theatre4u.html';
   // The admin host (admin.artstracker.org) must never be indexed by search engines.
   const init = host.startsWith('admin.') ? { headers: { 'x-robots-tag': 'noindex, nofollow' } } : undefined;
