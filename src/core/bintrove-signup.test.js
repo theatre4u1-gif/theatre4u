@@ -53,6 +53,7 @@ describe("BinTrove sign-up helpers", () => {
     expect(isBrandNew("2026-12-27T11:55:00Z", now)).toBe(true);
     expect(isBrandNew("2026-12-27T11:40:00Z", now)).toBe(false);
     expect(isBrandNew(null, now)).toBe(false);
+    expect(isBrandNew("2026-12-27T13:00:00Z", now)).toBe(false); // device clock running slow
   });
 
   it("holiday visitors start with the scan, everyone else with Add Item", () => {

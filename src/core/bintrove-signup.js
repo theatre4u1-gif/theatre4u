@@ -74,7 +74,8 @@ export function recordSignup(SB, orgId, method, { store = local(), track = typeo
 
 export function isBrandNew(createdAt, now = Date.now()) {
   const t = createdAt ? Date.parse(createdAt) : NaN;
-  return Number.isFinite(t) && now - t < NEW_ACCOUNT_MS;
+  // Both ways, so a device clock that runs slow doesn't make an old account look new.
+  return Number.isFinite(t) && Math.abs(now - t) < NEW_ACCOUNT_MS;
 }
 
 // What opens first for a new household: people from the holiday page land on the one-photo

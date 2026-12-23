@@ -996,12 +996,13 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   const [savingBin, setSavingBin] = useState(false);
   const createBin = async () => {
     const name = (newBin || "").trim();
-    if (!name || savingBin) return;
+    if (!name || savingBin) return null;
     setSavingBin(true);
     const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical, name }).select("id,name,code").single();
     setSavingBin(false);
-    if (error || !data) { alert(capMessage(error?.message) || "Couldn't make that bin. Please try again."); return; }
+    if (error || !data) { alert(capMessage(error?.message) || "Couldn't make that bin. Please try again."); return null; }
     setBins(p => [...p, data]); setBinId(String(data.id)); setNewBin(null);
+    return data;
   };
   const [img, setImg] = useState(null);
   const [rows, setRows] = useState([]);         // [{keep,name,category,condition,qty,est_value,notes,confidence}]
@@ -1050,7 +1051,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     <div style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
       <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>Put these in:</label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => setBinId(e.target.value)}>
+        <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
           <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
           {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
         </select>
@@ -1082,7 +1083,12 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     if (adding || !keptCount) return;
     setAdding(true);
     try {
-      const bin = IS_BINTROVE ? (bins.find(b => String(b.id) === String(binId)) || null) : null;
+      let bin = IS_BINTROVE ? (bins.find(b => String(b.id) === String(binId)) || null) : null;
+      // A bin name typed but not saved yet still counts. If it can't be made, keep the list.
+      if (IS_BINTROVE && (newBin || "").trim()) {
+        bin = await createBin();
+        if (!bin) { setAdding(false); return; }
+      }
       if (IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
       for (const r of rows) {
         if (!r.keep || !r.name.trim()) continue;
@@ -1168,7 +1174,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
               </div>
               <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "flex-end" }}>
                 <button className="btn btn-o" onClick={onClose} disabled={adding}>Cancel</button>
-                <button className="btn btn-g" onClick={addKept} disabled={adding || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "")}</button>
+                <button className="btn btn-g" onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "")}</button>
               </div>
             </div>
           )}
