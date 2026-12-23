@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
+import { holidayPage } from './vite-holiday-page.js'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), holidayPage()],
   root: 'src',
   publicDir: 'public',
   build: {

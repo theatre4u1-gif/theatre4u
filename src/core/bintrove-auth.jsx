@@ -10,6 +10,8 @@ import { APP_NAME, APP_EMAIL, SUPABASE_URL, APPLE_SIGNIN_ENABLED } from "./confi
 import { LegalModal } from "./ui.jsx";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey } from "./helpers.js";
+import { recordSignup, isInAppBrowser, isHolidayPath } from "./bintrove-signup.js";
+import { BinTroveHolidayHeader, BinTroveHolidayMore } from "./bintrove-holiday.jsx";
 
 // BinTrove palette (kept inline so it never depends on the school CSS vars).
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7";
@@ -26,6 +28,9 @@ export function BinTroveAuthScreen({ onAuth }) {
   const [legal, setLegal] = useState(null);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const inApp = typeof navigator !== "undefined" && isInAppBrowser(navigator.userAgent);
+  const holiday = typeof window !== "undefined" && isHolidayPath(window.location.pathname);
   const [collision, setCollision] = useState(false); // email already registered somewhere in the company
 
   const submit = async () => {
@@ -73,10 +78,9 @@ export function BinTroveAuthScreen({ onAuth }) {
             terms_accepted_at: new Date().toISOString(),
             terms_version: "2026-08",
           }, { onConflict: "id", ignoreDuplicates: false });
-          // Funnel tracking (fire-and-forget).
-          try { await SB.from("signup_events").insert({ org_id: data.user.id, referrer: (typeof document !== "undefined" ? document.referrer : null) || null }); } catch (e) {}
-          // Ad-conversion event (BinTrove GA4/Meta/TikTok — no-op until IDs are set in home-bintrove.html).
-          try { if (typeof window !== "undefined" && window.btTrack) window.btTrack("sign_up"); } catch (e) {}
+          // Source + ad-conversion tracking (fire-and-forget). With no session yet (email
+          // confirmation on), app-root records it on the first sign-in instead.
+          if (data.session) recordSignup(SB, data.user.id, "email");
           // Fire the welcome email + admin notice (same path as the school signup).
           // send-sequence-email resolves the BinTrove brand + home series from the org (org_type=home).
           try {
@@ -99,6 +103,12 @@ export function BinTroveAuthScreen({ onAuth }) {
       setErr(k ? EM[k].body : EM.generic.body);
     }
     setLoading(false);
+  };
+
+  // Keep any campaign tags on the copied link so the visit is still credited to its source.
+  const copyLink = async () => {
+    try { await navigator.clipboard.writeText(window.location.href); setLinkCopied(true); }
+    catch (e) { window.prompt("Copy this link:", window.location.href); }
   };
 
   const oauthSignIn = async (provider) => {
@@ -148,9 +158,9 @@ export function BinTroveAuthScreen({ onAuth }) {
       `}</style>
       <div style={{ minHeight: "100vh", background: CREAM, backgroundImage: "url(/bintrove-bg-pattern.jpg)", backgroundRepeat: "repeat", backgroundSize: "680px", padding: "28px 20px 52px", fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif", color: INK }}>
         <div style={{ maxWidth: 1040, margin: "0 auto", display: "flex", flexDirection: "column", alignItems: "center" }}>
-        {mode === "signup" && <BinTroveHeader />}
+        {mode === "signup" && (holiday ? <BinTroveHolidayHeader /> : <BinTroveHeader />)}
         <div className="btl-row">
-        {mode === "signup" && <img className="btl-side btl-a" src="/bintrove-ba-bins.jpg" alt="Before and after — every bin QR-labeled" loading="lazy" />}
+        {mode === "signup" && !holiday && <img className="btl-side btl-a" src="/bintrove-ba-bins.jpg" alt="Before and after — every bin QR-labeled" loading="lazy" />}
         <div className="btl-card" id="bt-signup" style={card}>
           {mode === "login" && (
           <div style={{ textAlign: "center", marginBottom: 6 }}>
@@ -163,7 +173,7 @@ export function BinTroveAuthScreen({ onAuth }) {
             {mode === "signup" ? "3 bins free forever. No credit card." : "Sign in to find what's in every bin."}
           </p>
 
-          {!collision && (
+          {!collision && !inApp && (
           <div style={{ marginTop: 6 }}>
             <button onClick={() => oauthSignIn("google")} disabled={loading}
               style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 10, background: "#fff", color: "#1f1f1f", border: "1.5px solid " + LINE, borderRadius: 11, padding: "12px", fontSize: 15, fontWeight: 600, cursor: loading ? "default" : "pointer", marginBottom: 10 }}>
@@ -234,6 +244,13 @@ export function BinTroveAuthScreen({ onAuth }) {
           </button>
           )}
 
+          {inApp && !collision && (
+            <div data-testid="bt-inapp-note" style={{ marginTop: 14, background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 11, padding: "11px 13px", fontSize: 13, lineHeight: 1.5, color: "#44534f" }}>
+              Prefer to use Google or Apple? Open this page in Safari or Chrome instead.{" "}
+              <button onClick={copyLink} style={{ background: "none", border: "none", padding: 0, font: "inherit", color: TEAL, fontWeight: 700, cursor: "pointer", textDecoration: "underline" }}>{linkCopied ? "Link copied" : "Copy the link"}</button>
+            </div>
+          )}
+
           {mode === "login" && (
             <div style={{ textAlign: "center", marginTop: 10 }}>
               <button onClick={resetPass} style={{ background: "none", border: "none", color: "#5d706d", fontSize: 13, cursor: "pointer", textDecoration: "underline" }}>Forgot password?</button>
@@ -255,9 +272,9 @@ export function BinTroveAuthScreen({ onAuth }) {
             Questions? {APP_EMAIL}
           </div>
         </div>
-        {mode === "signup" && <img className="btl-side btl-b" src="/bintrove-ba-hero.jpg" alt="Scan a bin to see what's inside" loading="lazy" />}
+        {mode === "signup" && !holiday && <img className="btl-side btl-b" src="/bintrove-ba-hero.jpg" alt="Scan a bin to see what's inside" loading="lazy" />}
         </div>
-        {mode === "signup" && <BinTroveChips />}
+        {mode === "signup" && (holiday ? <BinTroveHolidayMore /> : <BinTroveChips />)}
         </div>
       </div>
       {legal === "terms" && <LegalModal title="Terms of Service" onClose={() => setLegal(null)}>{TERMS_CONTENT.map(([h, b]) => <div key={h} style={{ marginBottom: 16 }}><div style={{ fontWeight: 700, color: "#d4a843", marginBottom: 4, fontSize: 13 }}>{h}</div><div>{b}</div></div>)}</LegalModal>}
