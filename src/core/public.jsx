@@ -89,7 +89,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   const XCHG = IS_ARTSTRACKER ? "The Exchange" : "Backstage Exchange";
   const PTS  = IS_ARTSTRACKER ? "ArtsPoints" : "Stage Points";
   const singlePlans=[
-    {name:"Free",price:"$0",period:"forever",color:"rgba(255,255,255,.15)",textColor:"rgba(255,255,255,.7)",features:["Up to 25 inventory items","QR labels & photos","Productions tracking","Browse "+XCHG,"Community Board"],cta:"Get Started",primary:false},
+    {name:"Free",price:"$0",period:"forever",color:"rgba(255,255,255,.15)",textColor:"rgba(255,255,255,.7)",features:["Up to 25 inventory items","QR labels & photos",...(IS_ARTSTRACKER?[]:["Mobile app"]),"Productions tracking","Browse "+XCHG,"Community Board"],cta:"Get Started",primary:false},
     {name:"Pro",price:"$15",period:"/month",annual:"$150/year",color:"linear-gradient(135deg,var(--gold),var(--goldd))",textColor:"#1a0f00",features:["Unlimited inventory","Full "+XCHG+" access",PTS,"Reports & CSV export","Funding Tracker","Mobile app","Messages & requests"],cta:"Start Pro",primary:true},
     {name:"District",price:"$49",period:"/month",annual:"$500/year",color:"linear-gradient(135deg,#1565c0,#0d47a1)",textColor:"#fff",features:["Everything in Pro","Up to 6 school sites","District dashboard","Shared "+XCHG,"Bulk import & loans between schools","Email support"],cta:"Start District",primary:false},
   ];
