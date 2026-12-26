@@ -16,8 +16,10 @@ import { BinTroveHolidayHeader, BinTroveHolidayMore } from "./bintrove-holiday.j
 // BinTrove palette (kept inline so it never depends on the school CSS vars).
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7";
 
-export function BinTroveAuthScreen({ onAuth }) {
-  const [mode, setMode] = useState("signup");         // consumers land on sign-up
+// scanned: "bin" | "item" when a QR label brought them here. Labels are mostly scanned by the
+// household that printed them, so those visits open on sign-in instead of sign-up.
+export function BinTroveAuthScreen({ onAuth, scanned = null }) {
+  const [mode, setMode] = useState(scanned ? "login" : "signup"); // consumers land on sign-up
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
   const [name, setName] = useState("");               // the person's name
@@ -170,8 +172,13 @@ export function BinTroveAuthScreen({ onAuth }) {
           )}
           <h2 style={{ textAlign: "center", margin: "14px 0 2px", fontSize: 22 }}>{mode === "signup" ? "Create your free account" : "Welcome back"}</h2>
           <p style={{ textAlign: "center", color: "#5d706d", fontSize: 14, margin: "0 0 10px" }}>
-            {mode === "signup" ? "3 bins free forever. No credit card." : "Sign in to find what's in every bin."}
+            {mode === "signup" ? "3 bins free forever. No credit card." : scanned ? "Sign in to open the " + scanned + " you scanned." : "Sign in to find what's in every bin."}
           </p>
+          {scanned && mode === "login" && (
+            <div data-testid="bt-scan-note" style={{ margin: "0 0 14px", background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 11, padding: "11px 13px", fontSize: 13.5, lineHeight: 1.5, color: "#44534f" }}>
+              <b style={{ color: TEAL_D }}>Not your {scanned}?</b> Only the household it belongs to can see {scanned === "bin" ? "what's inside. They can send you a share link to this bin." : "this item."}
+            </div>
+          )}
 
           {!collision && !inApp && (
           <div style={{ marginTop: 6 }}>

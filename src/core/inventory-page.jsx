@@ -15,6 +15,7 @@ import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../li
 import { CSVImport } from "./marketplace.jsx";
 import { ItemForm, ItemDetail, uploadPhoto } from "./items.jsx";
 import { recallBin, pickDefaultBin, rememberBin, capMessage } from "./bin-link.js";
+import { notYoursMessage } from "./bintrove-scan.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
@@ -63,17 +64,40 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const approveItem = async (it) => { await onEdit({ ...it, review_status: "approved" }); refetch(); };
   const rejectItem  = async (it) => { if (window.confirm("Reject and delete this submission? This cannot be undone.")) { await onDelete(it.id); refetch(); } };
 
+  // BinTrove: a label scanned while a form is open must not throw away what was typed, so the form
+  // stays and a short note shows on top. Item details left open from the last scan do close.
+  const [scanHold,setScanHold]=useState("");
+  useEffect(()=>{ if(!scanHold) return; const t=setTimeout(()=>setScanHold(""),6000); return()=>clearTimeout(t); },[scanHold]);
+  const scanBlockedByForm=()=>{
+    if(!IS_BINTROVE || !(modal==="a"||modal==="e"||showBatch||showBulk||showImport)) return false;
+    setScanHold("Save or close this form first, then scan the label again.");
+    return true;
+  };
+  const closeDetails=()=>setModal(m=>m==="d"?null:m);
+
   // ── Storage location deep link — filter items when QR scanned ────────────────
   const [locFilter,     setLocFilter]     = useState(deepLinkLocationId || "all");
   const [locFilterName, setLocFilterName] = useState(null);
   useEffect(()=>{
     if (!deepLinkLocationId) return;
+    if (scanBlockedByForm()) { if (onDeepLinkConsumed) onDeepLinkConsumed(); return; }
+    if (IS_BINTROVE) closeDetails();
     setLocFilter(deepLinkLocationId);
     (async()=>{
       try {
-        const {data} = await SB.from("storage_locations")
+        const {data,error} = await SB.from("storage_locations")
           .select("name,code,description").eq("id", deepLinkLocationId).single();
         if (data) setLocFilterName(data);
+        if (IS_BINTROVE && data) {
+          // The scan asks for everything in this bin, so filters left on from last time come off.
+          setScanMsg(""); setSrch(""); setCatF("all"); setCondF("all"); setAvailF("all"); setMktF("all"); setTagF(new Set());
+          setView(v=>v==="locations"?"grid":v);
+        } else if (IS_BINTROVE) {
+          // PGRST116 = no such row for this account; 22P02 = the code isn't a bin id at all.
+          setLocFilter("all"); setLocFilterName(null);
+          setScanMsg(error && !["PGRST116","22P02"].includes(error.code)
+            ? "Couldn't open that bin. Check your connection and scan it again." : notYoursMessage("bin"));
+        }
       } catch(e){}
       if (onDeepLinkConsumed) onDeepLinkConsumed();
     })();
@@ -134,8 +158,19 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const [scanMsg,setScanMsg]=useState("");
   useEffect(()=>{
     if(!deepLinkItemId) return;
+    if(scanBlockedByForm()){ onDeepLinkItemConsumed && onDeepLinkItemConsumed(); return; }
     const found = (itemsRaw||[]).find(i => String(i.display_id)===String(deepLinkItemId) || String(i.id)===String(deepLinkItemId));
     if(found){ setActive(found); setModal("d"); setScanMsg(""); }
+    else if(IS_BINTROVE){
+      // Not in the loaded list: it may have been added on another device since. Row security
+      // only returns this household's own items.
+      closeDetails();
+      (async()=>{
+        const {data,error}=await SB.from("items").select("*").eq("id",deepLinkItemId).maybeSingle();
+        if(data){ setActive(data); setModal("d"); setScanMsg(""); }
+        else setScanMsg(error?"Couldn't open that item. Check your connection and scan it again.":notYoursMessage("item"));
+      })();
+    }
     else { setScanMsg("That code didn't match an item in your inventory."); }
     onDeepLinkItemConsumed && onDeepLinkItemConsumed();
   },[deepLinkItemId]);
@@ -917,6 +952,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         onEditItem={item=>{setActive(item);setModal("e");}}
         onDeleteItem={id=>setConfirmDel({id,name:"this item"})}
       />}
+      {scanHold && <div role="status" style={{position:"fixed",top:14,left:14,right:14,zIndex:9300,maxWidth:460,margin:"0 auto",padding:"12px 16px",borderRadius:10,background:"#0A5450",color:"#fff",fontSize:14,fontWeight:600,textAlign:"center",boxShadow:"0 6px 24px rgba(0,0,0,.3)"}}>{scanHold}</div>}
       {modal==="a"&&(<Modal title="Add New Item" onClose={()=>setModal(null)}
          >
           {IS_BINTROVE&&fillMsg&&<div data-testid="bt-fill-msg" style={{background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:8,padding:"8px 12px",fontSize:13,color:"#0A5450",marginBottom:10}}>{fillMsg}</div>}
