@@ -605,7 +605,8 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       </>)}
 
     {/* Save / Cancel — always visible at bottom of form */}
-    <div style={{display:"flex",gap:8,justifyContent:"flex-end",
+    {/* Buttons wrap on phones: BinTrove's three on one line made the whole form wider than the window. */}
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end",gridColumn:IS_BINTROVE?"1/-1":undefined,
       marginTop:20,paddingTop:16,borderTop:"1px solid var(--border)"}}>
       <button type="button" className="btn btn-o" onClick={onCancel}>Cancel</button>
       <button type="button" className="btn btn-g"
