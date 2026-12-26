@@ -576,7 +576,6 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         </div>
       </div>
       <div style={{padding:"clamp(16px,4vw,24px) clamp(12px,4vw,36px) 56px",position:"relative",zIndex:1}}>
-        {scanHold && <div role="status" style={{position:"fixed",top:14,left:14,right:14,zIndex:9300,maxWidth:460,margin:"0 auto",padding:"12px 16px",borderRadius:10,background:"#0A5450",color:"#fff",fontSize:14,fontWeight:600,textAlign:"center",boxShadow:"0 6px 24px rgba(0,0,0,.3)"}}>{scanHold}</div>}
         {scanMsg && (
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginBottom:12,padding:"10px 14px",borderRadius:8,background:"rgba(194,24,91,.1)",border:"1px solid rgba(194,24,91,.25)",color:"#c2185b",fontSize:13.5,fontWeight:600}}>
             <span>{scanMsg}</span>
@@ -953,6 +952,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         onEditItem={item=>{setActive(item);setModal("e");}}
         onDeleteItem={id=>setConfirmDel({id,name:"this item"})}
       />}
+      {scanHold && <div role="status" style={{position:"fixed",top:14,left:14,right:14,zIndex:9300,maxWidth:460,margin:"0 auto",padding:"12px 16px",borderRadius:10,background:"#0A5450",color:"#fff",fontSize:14,fontWeight:600,textAlign:"center",boxShadow:"0 6px 24px rgba(0,0,0,.3)"}}>{scanHold}</div>}
       {modal==="a"&&(<Modal title="Add New Item" onClose={()=>setModal(null)}
          >
           {IS_BINTROVE&&fillMsg&&<div data-testid="bt-fill-msg" style={{background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:8,padding:"8px 12px",fontSize:13,color:"#0A5450",marginBottom:10}}>{fillMsg}</div>}

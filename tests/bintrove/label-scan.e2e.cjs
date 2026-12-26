@@ -163,6 +163,7 @@ async function open(browser, { brand = "bintrove", hash = "", signedIn = true, s
     await name.fill("Half typed");
     await scan(t, h);
     ok(await t.sees("Save or close this form first"), "says to finish the form first", await t.text());
+    ok(await t.page.getByRole("status").evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), "the note is on top of the form");
     ok(await name.inputValue() === "Half typed", "what was typed is still there");
     await t.shot("form-open");
   });
