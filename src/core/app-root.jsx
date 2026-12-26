@@ -25,7 +25,8 @@ import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBT
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
 import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
 import { saveScan, takeScan } from "./bintrove-scan.js";
-import { BlackFridayBar } from "./blackfriday.jsx";
+import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
+import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { POINT_EARN_RATES, POINTS_PER_DOLLAR, POINTS_FREE_MONTH, POINTS_MAX_BALANCE, POINTS_EXPIRE_DAYS, PLATFORM_FEE_PCT, POINTS_MIN_REDEEM, MILESTONE_POINTS } from "./points-config.js";
@@ -500,6 +501,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const activeOrgId = org?.id || user?.id;
   const beforeLaunch = Date.now() < Date.parse("2026-09-01T07:00:00Z"); // billing begins Sept 1 (PT) — gate early charges
   const gated = beforeLaunch || billingPaused; // gate paid subscribe when pre-launch OR admin-paused
+  const liveSale = useCurrentSale();
+  const sale = canBuyOnSale(org) ? liveSale : null; // seasonal sale, only for programs that can use it
 
   // ── Session heartbeat (time-spent analytics) ──────────────────────────────
   // While a logged-in user has the app open and visible, bump app_sessions ~every 60s so the
@@ -1004,7 +1007,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // BinTrove (app.bintrove.com): logged-out users get the consumer sign-up/sign-in — NOT the school landing.
   // Only triggers when IS_BINTROVE; Theatre4u/ArtsTracker are byte-identical.
-  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><BlackFridayBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} onAuth={u=>{setUser(u);}}/></>);
+  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} onAuth={u=>{setUser(u);}}/></>);
 
   // Native app, not signed in → full-screen mobile sign-in (no desktop landing page).
   if(!user && IS_NATIVE_APP) return(
@@ -1017,7 +1020,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   if(!user) return(
     <>
       <style>{CSS}</style>
-      <BlackFridayBar/>
+      <PromoBar/>
       <LandingPage
         onSignIn={()=>{
           // Show auth screen in signin mode by mounting AuthScreen with initial mode
@@ -1214,13 +1217,13 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                         background:"rgba(212,168,67,.14)",border:"1px solid rgba(212,168,67,.35)",color:"rgba(240,230,211,.85)"}}>
                         {billingPaused && !beforeLaunch ? "Subscriptions paused — check back soon" : "Free plan available"}
                       </div>
-                    : <a href={stripeLink(STRIPE_LINKS.pro?.monthly, user?.id, user?.email)}
+                    : <a href={withSaleCode(stripeLink(STRIPE_LINKS.pro?.monthly, user?.id, user?.email), sale)}
                         target="_blank" rel="noreferrer"
                         style={{display:"flex",alignItems:"center",justifyContent:"center",
                           gap:7,padding:"9px 12px",borderRadius:8,fontSize:13,fontWeight:700,
                           background:"linear-gradient(135deg,var(--gold),#a37f2c)",color:"#1a0f00",
                           textDecoration:"none",border:"none",cursor:"pointer",marginBottom:0}}>
-                        ⭐ Subscribe — $15/mo
+                        {sale ? "⭐ Subscribe — $12/mo for a year, then $15" : "⭐ Subscribe — $15/mo"}
                       </a>
                   )}
                   <button className="btn btn-sm btn-full" style={{background:"rgba(139,26,42,.22)",border:"1px solid rgba(139,26,42,.38)",color:"rgba(255,255,255,.85)",fontSize:13,padding:"8px 12px"}} onClick={signOut}>
@@ -1249,6 +1252,16 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             </div>
           </div>
           <div className="scroll-area" onClick={()=>mob&&setMob(false)}>
+            {/* Seasonal sale: free Theatre4u owners, on the dashboard only, so new sign-ups don't lose the offer */}
+            {loaded && page==="dashboard" && sale && !IS_BINTROVE && plan==="free" && !memberRole && !gated && !isAdmin && !isDemoMode() && (
+              <div style={{background:"linear-gradient(135deg,rgba(212,168,67,.16),rgba(212,168,67,.05))",border:"1px solid rgba(212,168,67,.4)",
+                borderRadius:10,margin:"16px 24px 0",padding:"12px 18px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+                <div style={{flex:"1 1 240px",fontSize:13.5,lineHeight:1.5}}>
+                  <strong>New Year offer: 20% off Pro for a year.</strong> $12/month for 12 months, then $15/month. Or $120 for the first year, then $150/year. Offer ends January 31.
+                </div>
+                <button className="btn btn-g btn-sm" onClick={()=>nav("settings")}>See plans</button>
+              </div>
+            )}
             {/* Post-payment success banner */}
             {paymentSuccessMsg&&(
               <div style={{background:"linear-gradient(135deg,rgba(76,175,80,.15),rgba(76,175,80,.08))",
@@ -1282,9 +1295,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     style={{display:"inline-flex",alignItems:"center",justifyContent:"center",gap:7,padding:"9px 14px",borderRadius:8,fontSize:13,fontWeight:800,background:"linear-gradient(135deg,var(--gold),#a37f2c)",color:"#1a0f00",border:"none",cursor:foundingBusy?"default":"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>
                     {foundingBusy ? "Starting…" : "⭐ Claim your $9.99 rate"}
                   </button>
-                : <a href={stripeLink(STRIPE_LINKS.pro?.monthly, user?.id, user?.email)} target="_blank" rel="noreferrer"
+                : <a href={withSaleCode(stripeLink(STRIPE_LINKS.pro?.monthly, user?.id, user?.email), sale)} target="_blank" rel="noreferrer"
                     style={{display:"inline-flex",alignItems:"center",justifyContent:"center",gap:7,padding:"9px 14px",borderRadius:8,fontSize:13,fontWeight:700,background:"linear-gradient(135deg,var(--gold),#a37f2c)",color:"#1a0f00",textDecoration:"none",border:"none",cursor:"pointer",whiteSpace:"nowrap"}}>
-                    ⭐ Subscribe — $15/mo
+                    {sale ? "⭐ Subscribe — $12/mo for a year, then $15" : "⭐ Subscribe — $15/mo"}
                   </a>;
               return (
                 <div style={{
@@ -1299,7 +1312,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     </div>
                     <div style={{fontSize:12.5, color:"var(--muted)", lineHeight:1.55, marginTop:3}}>
                       {expired
-                        ? <>Add payment to restore unlimited items and Pro features. {founding ? <>Your founding rate of <strong style={{color:"var(--text)"}}>$9.99/month</strong> is still available.</> : <>Pro is <strong style={{color:"var(--text)"}}>$15/month</strong>.</>}</>
+                        ? <>Add payment to restore unlimited items and Pro features. {founding ? <>Your founding rate of <strong style={{color:"var(--text)"}}>$9.99/month</strong> is still available.</> : sale ? <>Pro is <strong style={{color:"var(--text)"}}>$12/month</strong> for 12 months with the New Year offer, then $15/month. Offer ends January 31.</> : <>Pro is <strong style={{color:"var(--text)"}}>$15/month</strong>.</>}</>
                         : <>Add your payment to keep Pro. You have full access through <strong style={{color:"var(--text)"}}>{gTxt}</strong>, then your account moves to the Free plan (25-item limit).{founding ? <> Lock in your <strong style={{color:"var(--goldink)"}}>$9.99/month</strong> founding rate.</> : null}</>}
                     </div>
                   </div>

@@ -5,6 +5,8 @@ import React, { useState, useEffect } from "react";
 import { SB, callEdgeFn } from "./supabase.js";
 import { BINTROVE_PLANS_DEF, BINTROVE_LINKS, stripeLink, scanLimitFor } from "./plans.js";
 import { AccountInvoices } from "./billing.jsx";
+import { useCurrentSale } from "./promo-bar.jsx";
+import { canBuyOnSale, salePrice, withSaleCode } from "./promo.js";
 
 // Start of the current scan period for a plan (mirrors scan-item edge function).
 function scanPeriodStart(plan, planExpiresAt) {
@@ -28,6 +30,8 @@ export function BinTroveAccount({ user, org }) {
   const [scans, setScans] = useState(null);
   const orgId = org?.id || user?.id;
   const scanDef = scanLimitFor(plan);
+  const liveSale = useCurrentSale();
+  const sale = canBuyOnSale(org) ? liveSale : null;
 
   useEffect(() => {
     let live = true;
@@ -74,15 +78,22 @@ export function BinTroveAccount({ user, org }) {
   const tierCard = (id) => {
     const t = BINTROVE_PLANS_DEF[id];
     const isCurrent = id === plan;
-    const link = id === "free" ? null : stripeLink(BINTROVE_LINKS[id], user?.id, user?.email);
+    const link = id === "free" ? null : withSaleCode(stripeLink(BINTROVE_LINKS[id], user?.id, user?.email), sale);
     return (
       <div key={id} style={{ ...card, marginBottom: 0, flex: 1, minWidth: 180, textAlign: "center", borderColor: id === "home" ? TEAL : LINE, boxShadow: id === "home" ? "0 8px 24px rgba(15,110,107,.12)" : "none" }}>
         <div style={{ fontWeight: 800, fontSize: 18 }}>{t.label}</div>
         {id === "free"
           ? <div style={{ fontSize: 26, fontWeight: 800, margin: "6px 0 2px" }}>$0<span style={{ fontSize: 13, fontWeight: 500, color: MUT }}> /forever</span></div>
           : <div style={{ margin: "6px 0 2px" }}>
-              <div style={{ fontSize: 26, fontWeight: 800 }}>${(t.annualPrice / 12).toFixed(2)}<span style={{ fontSize: 13, fontWeight: 500, color: MUT }}>/mo</span></div>
-              <div style={{ fontSize: 11.5, color: MUT, marginTop: 1 }}>billed annually (${t.annualPrice}/yr)</div>
+              {sale
+                ? <>
+                    <div style={{ fontSize: 26, fontWeight: 800 }}><s style={{ fontSize: 15, fontWeight: 500, color: MUT }}>${t.annualPrice}</s> {salePrice(t.annualPrice)}</div>
+                    <div style={{ fontSize: 11.5, color: MUT, marginTop: 1 }}>for the first year, then ${t.annualPrice}/yr</div>
+                  </>
+                : <>
+                    <div style={{ fontSize: 26, fontWeight: 800 }}>${(t.annualPrice / 12).toFixed(2)}<span style={{ fontSize: 13, fontWeight: 500, color: MUT }}>/mo</span></div>
+                    <div style={{ fontSize: 11.5, color: MUT, marginTop: 1 }}>billed annually (${t.annualPrice}/yr)</div>
+                  </>}
             </div>}
         <div style={{ fontSize: 13, color: MUT, marginBottom: 8 }}>{fmtCap(t.maxBins)} bins · {fmtCap(t.maxItems)} items</div>
         {t.blurb && <div style={{ fontSize: 12.5, color: INK, lineHeight: 1.5, marginBottom: 10, minHeight: 36 }}>{t.blurb}</div>}
@@ -144,6 +155,7 @@ export function BinTroveAccount({ user, org }) {
         <div style={card}>
           <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>Need more room?</div>
           <div style={{ color: MUT, fontSize: 14, marginBottom: 16 }}>Upgrade any time — billed yearly, cancel whenever. More bins, more items, household sharing.</div>
+          {sale && <div style={{ background: "#FBF4E6", border: "1px solid " + GOLD, borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 16 }}><b>New Year: 20% off your first year.</b> Code {sale.code} is added at checkout. Offer ends January 31.</div>}
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             {ORDER.filter(id => id !== "free").map(tierCard)}
           </div>
