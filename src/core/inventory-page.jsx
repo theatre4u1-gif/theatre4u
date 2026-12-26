@@ -64,11 +64,24 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const approveItem = async (it) => { await onEdit({ ...it, review_status: "approved" }); refetch(); };
   const rejectItem  = async (it) => { if (window.confirm("Reject and delete this submission? This cannot be undone.")) { await onDelete(it.id); refetch(); } };
 
+  // BinTrove: a label scanned while a form is open must not throw away what was typed, so the form
+  // stays and a short note shows on top. Item details left open from the last scan do close.
+  const [scanHold,setScanHold]=useState("");
+  useEffect(()=>{ if(!scanHold) return; const t=setTimeout(()=>setScanHold(""),6000); return()=>clearTimeout(t); },[scanHold]);
+  const scanBlockedByForm=()=>{
+    if(!IS_BINTROVE || !(modal==="a"||modal==="e"||showBatch||showBulk||showImport)) return false;
+    setScanHold("Save or close this form first, then scan the label again.");
+    return true;
+  };
+  const closeDetails=()=>setModal(m=>m==="d"?null:m);
+
   // ── Storage location deep link — filter items when QR scanned ────────────────
   const [locFilter,     setLocFilter]     = useState(deepLinkLocationId || "all");
   const [locFilterName, setLocFilterName] = useState(null);
   useEffect(()=>{
     if (!deepLinkLocationId) return;
+    if (scanBlockedByForm()) { if (onDeepLinkConsumed) onDeepLinkConsumed(); return; }
+    if (IS_BINTROVE) closeDetails();
     setLocFilter(deepLinkLocationId);
     (async()=>{
       try {
@@ -145,11 +158,13 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const [scanMsg,setScanMsg]=useState("");
   useEffect(()=>{
     if(!deepLinkItemId) return;
+    if(scanBlockedByForm()){ onDeepLinkItemConsumed && onDeepLinkItemConsumed(); return; }
     const found = (itemsRaw||[]).find(i => String(i.display_id)===String(deepLinkItemId) || String(i.id)===String(deepLinkItemId));
     if(found){ setActive(found); setModal("d"); setScanMsg(""); }
     else if(IS_BINTROVE){
       // Not in the loaded list: it may have been added on another device since. Row security
       // only returns this household's own items.
+      closeDetails();
       (async()=>{
         const {data,error}=await SB.from("items").select("*").eq("id",deepLinkItemId).maybeSingle();
         if(data){ setActive(data); setModal("d"); setScanMsg(""); }
@@ -561,6 +576,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         </div>
       </div>
       <div style={{padding:"clamp(16px,4vw,24px) clamp(12px,4vw,36px) 56px",position:"relative",zIndex:1}}>
+        {scanHold && <div role="status" style={{position:"fixed",top:14,left:14,right:14,zIndex:9300,maxWidth:460,margin:"0 auto",padding:"12px 16px",borderRadius:10,background:"#0A5450",color:"#fff",fontSize:14,fontWeight:600,textAlign:"center",boxShadow:"0 6px 24px rgba(0,0,0,.3)"}}>{scanHold}</div>}
         {scanMsg && (
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginBottom:12,padding:"10px 14px",borderRadius:8,background:"rgba(194,24,91,.1)",border:"1px solid rgba(194,24,91,.25)",color:"#c2185b",fontSize:13.5,fontWeight:600}}>
             <span>{scanMsg}</span>

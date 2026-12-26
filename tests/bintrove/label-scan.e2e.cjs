@@ -145,6 +145,27 @@ async function open(browser, { brand = "bintrove", hash = "", signedIn = true, s
     await t.page.evaluate((h) => { window.location.hash = h; }, "#/item/" + DRILL);
     ok(await t.page.waitForFunction(() => /QR Code Label/i.test(document.body.innerText) && [...document.querySelectorAll("img[alt='QR Code']")].some((i) => i.closest("div").innerText.includes("Cordless drill")), null, { timeout: 8000 }).then(() => true, () => false), "scanning a second item label opens that one", await t.text());
   });
+  const scan = (t, h) => t.page.evaluate((x) => { window.location.hash = x; }, h);
+  const detailsClosed = (t) => t.page.getByText("Item Details").first().waitFor({ state: "hidden", timeout: 8000 }).then(() => true, () => false);
+  run("BinTrove · item open, then a bin label in the same tab", { hash: ITEM }, async (t, ok) => {
+    ok(await t.sees("Item Details"), "the item is open");
+    await scan(t, BIN);
+    ok(await detailsClosed(t) && await t.sees("in this location"), "the item closes and the bin shows", await t.text());
+  });
+  run("BinTrove · item open, then someone else's item in the same tab", { hash: ITEM }, async (t, ok) => {
+    ok(await t.sees("Item Details"), "the item is open");
+    await scan(t, "#/item/" + NOT_MINE);
+    ok(await detailsClosed(t) && await t.sees(/isn't in your BinTrove account/), "the item closes and the message shows", await t.text());
+  });
+  for (const [what, h] of [["an item", "#/item/" + DRILL], ["a bin", BIN]]) run(`BinTrove · half-filled form open, then ${what} label`, { hash: BIN }, async (t, ok) => {
+    await t.page.getByTestId("bt-fill-bin").click();
+    const name = t.page.locator('input[placeholder="e.g. Holiday lights"]');
+    await name.fill("Half typed");
+    await scan(t, h);
+    ok(await t.sees("Save or close this form first"), "says to finish the form first", await t.text());
+    ok(await name.inputValue() === "Half typed", "what was typed is still there");
+    await t.shot("form-open");
+  });
   run("BinTrove · item added on another device after this one loaded", { hash: "#/item/" + LATE }, async (t, ok) => {
     ok(await t.sees("QR Code Label") && await t.sees("Added on the phone just now"), "is still found", await t.text());
   });
