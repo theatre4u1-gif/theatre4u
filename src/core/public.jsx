@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
 import { APP_NAME, LOGO_ICON, LOGO_FULL, IS_ARTSTRACKER, APP_URL, APP_EMAIL } from "./config.js";
+import { currentSale } from "./promo-bar.jsx";
+import { salePrice } from "./promo.js";
 import { getRefCode } from "./helpers.js";
 import { CAT_MAP } from "./inventory.js";
 import { QR } from "./qr.js";
@@ -88,6 +90,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   // ArtsTracker door renames: "Backstage Exchange" → "The Exchange", "Stage Points" → "ArtsPoints".
   const XCHG = IS_ARTSTRACKER ? "The Exchange" : "Backstage Exchange";
   const PTS  = IS_ARTSTRACKER ? "ArtsPoints" : "Stage Points";
+  const sale = currentSale();
   const singlePlans=[
     {name:"Free",price:"$0",period:"forever",color:"rgba(255,255,255,.15)",textColor:"rgba(255,255,255,.7)",features:["Up to 25 inventory items","QR labels & photos","Productions tracking","Browse "+XCHG,"Community Board"],cta:"Get Started",primary:false},
     {name:"Pro",price:"$15",period:"/month",annual:"$150/year",color:"linear-gradient(135deg,var(--gold),var(--goldd))",textColor:"#1a0f00",features:["Unlimited inventory","Full "+XCHG+" access",PTS,"Reports & CSV export","Funding Tracker","Mobile app","Messages & requests"],cta:"Start Pro",primary:true},
@@ -111,7 +114,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   return(<div style={{background:"var(--ink)",minHeight:"100vh",color:"var(--linen)",fontFamily:"'DM Sans',sans-serif",...themeVars}}>
     
     {/* ── Sticky Nav ── */}
-    <nav style={{position:"fixed",top:0,left:0,right:0,zIndex:1000,padding:"0 32px",height:64,display:"flex",alignItems:"center",justifyContent:"space-between",background:scrolled?"rgba(13,10,8,.97)":"transparent",borderBottom:scrolled?"1px solid rgba(255,255,255,.08)":"none",backdropFilter:scrolled?"blur(12px)":"none",transition:"all .3s"}}>
+    <nav style={{position:"fixed",top:"var(--promo-h,0px)",left:0,right:0,zIndex:1000,padding:"0 32px",height:64,display:"flex",alignItems:"center",justifyContent:"space-between",background:scrolled?"rgba(13,10,8,.97)":"transparent",borderBottom:scrolled?"1px solid rgba(255,255,255,.08)":"none",backdropFilter:scrolled?"blur(12px)":"none",transition:"background .3s, border-color .3s"}}>
       <div style={{display:"flex",alignItems:"center",gap:10}}>
         {/* Colored logo in the corner, on a small cream chip so it reads on the dark nav. */}
         <span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:40,height:40,borderRadius:9,background:"#faf4e8",flexShrink:0,boxShadow:"0 1px 4px rgba(0,0,0,.25)"}}>
@@ -305,6 +308,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
                     <span style={{fontSize:14,color:p.textColor,opacity:.7}}>{p.period}</span>
                   </div>
                   {p.annual&&<div style={{fontSize:11,color:p.textColor,opacity:.6,marginTop:3}}>{p.annual}{p.annual.includes("/year")?" · save 2 months":""}</div>}
+                  {sale&&p.name==="Pro"&&<div style={{fontSize:13,fontWeight:700,color:p.textColor,marginTop:8}}>New Year: {salePrice(15)}/month for 12 months, or {salePrice(150)} for the first year, with code {sale.code}. Then regular price.</div>}
                 </div>
                 <div style={{background:"rgba(255,255,255,.04)",padding:"20px 24px 24px"}}>
                   <div style={{display:"flex",flexDirection:"column",gap:9,marginBottom:20}}>
@@ -406,7 +410,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
         <span style={{fontFamily:"'Playfair Display',serif",fontSize:15,color:"var(--gold)"}}>{APP_NAME}</span>
         <span style={{fontSize:12,color:"rgba(255,255,255,.3)"}}>{c("landing.footer.copyright","© 2026 Artstracker LLC")}</span>
       </div>
-      <div style={{display:"flex",gap:18,fontSize:12,color:"rgba(255,255,255,.35)"}}>
+      <div style={{display:"flex",flexWrap:"wrap",gap:18,fontSize:12,color:"rgba(255,255,255,.35)"}}>
         <a href="/blog/" target="_blank" style={{color:"rgba(255,255,255,.35)",textDecoration:"none"}} onMouseEnter={e=>e.target.style.color="var(--gold)"} onMouseLeave={e=>e.target.style.color="rgba(255,255,255,.35)"}>Blog</a>
         <a href="/help.html" target="_blank" style={{color:"rgba(255,255,255,.35)",textDecoration:"none"}} onMouseEnter={e=>e.target.style.color="var(--gold)"} onMouseLeave={e=>e.target.style.color="rgba(255,255,255,.35)"}>Help Center</a>
         <a href="/contact.html" target="_blank" style={{color:"rgba(255,255,255,.35)",textDecoration:"none"}} onMouseEnter={e=>e.target.style.color="var(--gold)"} onMouseLeave={e=>e.target.style.color="rgba(255,255,255,.35)"}>Contact</a>
