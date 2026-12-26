@@ -10,7 +10,7 @@ const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.png': '
 const HOSTS = { theatre4u: 'theatre4u.org', artstracker: 'artstracker.org', bintrove: 'bintrove.com' };
 let fails = 0; const check = (c, m, x) => { console.log((c ? 'PASS  ' : 'FAIL  ') + m + (c ? '' : '  → ' + JSON.stringify(x))); if (!c) fails++; };
 
-async function open(browser, { brand = 'theatre4u', org, at = DURING, phone = false, url = '/' }) {
+async function open(browser, { brand = 'theatre4u', org, at = DURING, phone = false, url = '/', member = null }) {
   const host = HOSTS[brand], home = brand === 'bintrove', REF = home ? 'mdwuholylehviwezmadf' : 'ldmmphwivnnboyhlxipl';
   const now = Math.floor(Date.parse(at) / 1000);
   const jwt = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ sub: ME, role: 'authenticated', exp: now + 86400 * 40, aud: 'authenticated' }) + '.sig';
@@ -33,6 +33,8 @@ async function open(browser, { brand = 'theatre4u', org, at = DURING, phone = fa
       const json = (b, status = 200) => route.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b) });
       const single = (req.headers()['accept'] || '').includes('vnd.pgrst.object');
       if (u.pathname.startsWith('/auth/')) return json(user);
+      if (member && u.pathname === '/rest/v1/org_members') return json([{ org_id: ME, role: member, vertical: null, orgs: row }]);
+      if (member && u.pathname === '/rest/v1/orgs' && /owner_id=eq/.test(u.search)) return json([]);
       if (u.pathname === '/rest/v1/orgs' && req.method() === 'GET' && row) return json(single ? row : [row]);
       return single ? json({ code: 'PGRST116', message: 'none' }, 406) : json([]);
     }
@@ -88,6 +90,7 @@ async function plans(p) {
   { // free program: dashboard strip, then plan cards
     const { ctx, page, errors } = await open(browser, { org: {} });
     await page.getByText('New Year offer: 20% off Pro for a year.').waitFor(); await shot(page, 't4u-dashboard-free');
+    check(/\$12\/month for 12 months, then \$15\/month\. Or \$120 for the first year, then \$150\/year\. Offer ends January 31\./.test(await body(page)), 'Free: dashboard gives the renewal prices and the end date separately');
     await page.getByRole('button', { name: 'See plans' }).click();
     await page.getByRole('heading', { name: 'Plans', exact: true }).waitFor(); await page.getByText('New Year 20% off.').waitFor();
     let l = await links(page), pro = l.filter(x => x.includes(PRO_M));
@@ -100,14 +103,17 @@ async function plans(p) {
     check(/Billed \$120 for the first year, then \$150\/year/.test(await body(page)), 'Free: annual price and renewal shown'); await shot(page, 't4u-plans-annual');
     check(!errors.length, 'Free: no page errors', errors); await ctx.close();
   }
-  for (const [name, org, want] of [
+  for (const [name, org, want, member] of [
     ['Full-price Pro', { plan: 'pro', stripe_subscription_id: 'sub_1' }, true],
     ['Founding member, paying', { plan: 'pro', stripe_subscription_id: 'sub_1', founding_member: true }, false],
     ['Founding member, not paying', { founding_member: true }, false],
     ['Assigned discount', { assigned_discount_percent: 15, assigned_discount_label: '15% off' }, false],
     ['Comped', { plan: 'pro', admin_notes: '[COMPED] test' }, false],
+    ['District, no Stripe subscription', { plan: 'district' }, false],
+    ['ArtsTracker Pro, no Stripe subscription', { plan: 'at_pro' }, false],
+    ['Crew member of a full-price Pro program', { plan: 'pro', stripe_subscription_id: 'sub_1', owner_id: '22222222-2222-4222-8222-222222222222' }, false, 'crew'],
   ]) {
-    const { ctx, page, errors } = await open(browser, { org }); await page.getByText('Test Program').first().waitFor(); await page.waitForTimeout(600);
+    const { ctx, page, errors } = await open(browser, { org, member }); await page.getByText('Test Program').first().waitFor(); await page.waitForTimeout(600);
     const dash = await body(page); await plans(page); const t = await body(page), l = await links(page);
     check(!/New Year offer/.test(dash), `${name}: no dashboard offer`);
     check(/The New Year 20% is for you too/.test(t) === want, `${name}: ${want ? 'told to email us' : 'not told to email us'}`);
@@ -115,6 +121,17 @@ async function plans(p) {
     if (/not paying/.test(name)) check(/\$9\.99 founding/.test(t), `${name}: founding button still there`);
     if (want) { await page.getByText('The New Year 20% is for you too').scrollIntoViewIfNeeded(); await shot(page, 't4u-plans-subscriber'); }
     check(!errors.length, `${name}: no page errors`, errors); await ctx.close();
+  }
+  { // complimentary period over: banner and button agree on the price
+    const { ctx, page } = await open(browser, { org: { temp_pro: true, beta_end_date: '2026-08-31' } }); await page.getByText('Your complimentary period has ended').waitFor();
+    const t = await body(page), l = await links(page);
+    check(/Pro is \$12\/month for 12 months with the New Year offer, then \$15\/month/.test(t) && !/Pro is \$15/.test(t), 'Expired beta: banner matches the sale price');
+    check(l.length && l.every(x => codeOf(x) === 'NEWYEAR20'), 'Expired beta: subscribe buttons carry the code', l); await ctx.close();
+  }
+  { // Plans left open across the cutoff, with no clicks
+    const { ctx, page } = await open(browser, { org: {}, at: '2027-02-01T07:55:00Z' }); await page.getByText('Test Program').first().waitFor(); await plans(page); await page.getByText('New Year 20% off.').waitFor();
+    await page.clock.fastForward('10:00'); await page.waitForTimeout(500);
+    check(!/New Year 20% off/.test(await body(page)) && !(await links(page)).some(codeOf), 'Page left open past the end: sale price and code disappear'); await ctx.close();
   }
   for (const url of ['/', '/holiday']) for (const phone of [false, true]) {
     const { ctx, page, errors } = await open(browser, { brand: 'bintrove', phone, url }); await page.getByRole('button', { name: /BINNEW20/ }).waitFor(); await page.waitForTimeout(400);

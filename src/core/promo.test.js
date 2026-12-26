@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { activeSale, salePrice, withSaleCode, canBuyOnSale, canAddSaleToPlan, SALE_END } from "./promo.js";
-import { STRIPE_LINKS, BINTROVE_LINKS, stripeLink } from "./plans.js";
+import { STRIPE_LINKS, BINTROVE_LINKS, PLANS_DEF, stripeLink } from "./plans.js";
 
 const during = Date.parse("2027-01-10T00:00:00Z");
 
@@ -31,9 +31,15 @@ describe("New Year sale", () => {
     expect(canBuyOnSale({})).toBe(true);
     expect(canBuyOnSale(null)).toBe(false);
     expect(canBuyOnSale({ stripe_subscription_id: "sub_1" })).toBe(false);
+    expect(canBuyOnSale({ plan: "free" })).toBe(true);
     expect(canBuyOnSale({ founding_member: true })).toBe(false);
     expect(canBuyOnSale({ assigned_discount_percent: 15 })).toBe(false);
     expect(canBuyOnSale({ admin_notes: "[COMPED] HBUHSD" })).toBe(false);
+  });
+  it("never offers Pro to a program on a bigger plan, even one with no subscription", () => {
+    const bigger = Object.keys(PLANS_DEF).filter((p) => p !== "free" && p !== "pro");
+    expect(bigger.length).toBeGreaterThan(0);
+    for (const plan of [...bigger, "enterprise", "at_enterprise"]) expect(canBuyOnSale({ plan })).toBe(false);
   });
   it("offers to add it to an existing plan only for full-price Pro", () => {
     const paid = { stripe_subscription_id: "sub_1" };

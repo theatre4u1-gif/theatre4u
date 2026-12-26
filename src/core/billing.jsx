@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { STRIPE_LINKS, stripeLink, UPGRADE_PLANS } from "./plans.js";
 import { APP_NAME, APP_URL, APP_EMAIL } from "./config.js";
 import { SB, callEdgeFn } from "./supabase.js";
-import { currentSale } from "./promo-bar.jsx";
+import { useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, canAddSaleToPlan, salePrice, withSaleCode } from "./promo.js";
 
 // Billing UI: upgrade prompt, plans/pricing cards, invoice request — extracted from App.jsx.
@@ -129,7 +129,7 @@ export function InvoiceRequestForm({ orgName, userEmail }) {
   );
 }
 
-export function UpgradePlans({ compact = false, userId = null, userEmail = null, plan = "free" }) {
+export function UpgradePlans({ compact = false, userId = null, userEmail = null, plan = "free", isMember = false }) {
   const [billing, setBilling] = useState("monthly");
   const [track, setTrack] = useState("single");
   // Founding members (flagged in orgs.founding_member) get a one-click $9.99 Pro checkout
@@ -138,7 +138,7 @@ export function UpgradePlans({ compact = false, userId = null, userEmail = null,
   const [disc, setDisc] = useState(null); // admin-assigned percent discount {percent,label,duration}
   const [foundingBusy, setFoundingBusy] = useState(false);
   const [saleOrg, setSaleOrg] = useState(null); // set once the program's billing fields load
-  const liveSale = currentSale();
+  const liveSale = useCurrentSale();
   const sale = canBuyOnSale(saleOrg) ? liveSale : null;
   const [billingPaused, setBillingPaused] = useState(false); // admin kill-switch (site_content global/billing_paused)
   // Billing begins Sept 1, 2026 (midnight PT). Until then, no standard credit-card charge — the
@@ -149,7 +149,7 @@ export function UpgradePlans({ compact = false, userId = null, userEmail = null,
   useEffect(() => {
     if (!userId) return;
     let alive = true;
-    SB.from("orgs").select("founding_member,assigned_discount_percent,assigned_discount_label,assigned_discount_duration,stripe_subscription_id,admin_notes").eq("id", userId).single()
+    SB.from("orgs").select("plan,founding_member,assigned_discount_percent,assigned_discount_label,assigned_discount_duration,stripe_subscription_id,admin_notes").eq("id", userId).single()
       .then(({ data }) => {
         if (!alive || !data) return;
         setSaleOrg(data);
@@ -196,7 +196,7 @@ export function UpgradePlans({ compact = false, userId = null, userEmail = null,
           <span style={{fontSize:11}}>🏛️</span> Check / PO
         </button>
       </div>
-      {liveSale && canAddSaleToPlan(saleOrg, plan) && (
+      {liveSale && !isMember && canAddSaleToPlan(saleOrg, plan) && (
         <p style={{margin:"0 0 14px",padding:"10px 14px",fontSize:13,lineHeight:1.55,border:"1px solid rgba(212,168,67,.4)",borderRadius:8}}>
           <strong>Already on Pro? The New Year 20% is for you too.</strong> Email <a href={"mailto:"+APP_EMAIL+"?subject=New Year 20% for my Pro plan"} style={{color:"inherit",fontWeight:700}}>{APP_EMAIL}</a> by January 31 and we'll add it to the plan you have, for 12 months. No need to check out again.
         </p>
@@ -221,7 +221,7 @@ export function UpgradePlans({ compact = false, userId = null, userEmail = null,
               </div>
               {onSale && <div style={{fontSize:12,color:"rgba(240,230,211,.9)",lineHeight:1.45,marginBottom:6}}>
                 <strong style={{color:"#E7B64A"}}>New Year 20% off.</strong>{" "}
-                {billing==="annual" ? `Billed ${salePrice(150)} for the first year, then $150/year.` : "For 12 months, then $15/month."} Code {sale.code} is added at checkout. Ends January 31.
+                {billing==="annual" ? `Billed ${salePrice(150)} for the first year, then $150/year.` : "For 12 months, then $15/month."} Code {sale.code} is added at checkout. Offer ends January 31.
               </div>}
               {!onSale && billing==="annual" && !isFree && p.annualTotal && <div style={{fontSize:11,color:"rgba(240,230,211,.45)",marginBottom:2}}>billed {p.annualTotal}</div>}
               {note && <div style={{fontSize:11,color:"var(--grn,#4caf50)",fontWeight:600,marginBottom:6}}>{note}</div>}

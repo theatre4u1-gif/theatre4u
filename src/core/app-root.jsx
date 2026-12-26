@@ -25,7 +25,7 @@ import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBT
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
 import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
 import { saveScan, takeScan } from "./bintrove-scan.js";
-import { PromoBar, currentSale } from "./promo-bar.jsx";
+import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
@@ -501,7 +501,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const activeOrgId = org?.id || user?.id;
   const beforeLaunch = Date.now() < Date.parse("2026-09-01T07:00:00Z"); // billing begins Sept 1 (PT) — gate early charges
   const gated = beforeLaunch || billingPaused; // gate paid subscribe when pre-launch OR admin-paused
-  const sale = canBuyOnSale(org) ? currentSale() : null; // seasonal sale, only for programs that can use it
+  const liveSale = useCurrentSale();
+  const sale = canBuyOnSale(org) ? liveSale : null; // seasonal sale, only for programs that can use it
 
   // ── Session heartbeat (time-spent analytics) ──────────────────────────────
   // While a logged-in user has the app open and visible, bump app_sessions ~every 60s so the
@@ -1256,7 +1257,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
               <div style={{background:"linear-gradient(135deg,rgba(212,168,67,.16),rgba(212,168,67,.05))",border:"1px solid rgba(212,168,67,.4)",
                 borderRadius:10,margin:"16px 24px 0",padding:"12px 18px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
                 <div style={{flex:"1 1 240px",fontSize:13.5,lineHeight:1.5}}>
-                  <strong>New Year offer: 20% off Pro for a year.</strong> $12/month or $120 for the year, through January 31.
+                  <strong>New Year offer: 20% off Pro for a year.</strong> $12/month for 12 months, then $15/month. Or $120 for the first year, then $150/year. Offer ends January 31.
                 </div>
                 <button className="btn btn-g btn-sm" onClick={()=>nav("settings")}>See plans</button>
               </div>
@@ -1311,7 +1312,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     </div>
                     <div style={{fontSize:12.5, color:"var(--muted)", lineHeight:1.55, marginTop:3}}>
                       {expired
-                        ? <>Add payment to restore unlimited items and Pro features. {founding ? <>Your founding rate of <strong style={{color:"var(--text)"}}>$9.99/month</strong> is still available.</> : <>Pro is <strong style={{color:"var(--text)"}}>$15/month</strong>.</>}</>
+                        ? <>Add payment to restore unlimited items and Pro features. {founding ? <>Your founding rate of <strong style={{color:"var(--text)"}}>$9.99/month</strong> is still available.</> : sale ? <>Pro is <strong style={{color:"var(--text)"}}>$12/month</strong> for 12 months with the New Year offer, then $15/month. Offer ends January 31.</> : <>Pro is <strong style={{color:"var(--text)"}}>$15/month</strong>.</>}</>
                         : <>Add your payment to keep Pro. You have full access through <strong style={{color:"var(--text)"}}>{gTxt}</strong>, then your account moves to the Free plan (25-item limit).{founding ? <> Lock in your <strong style={{color:"var(--goldink)"}}>$9.99/month</strong> founding rate.</> : null}</>}
                     </div>
                   </div>

@@ -6,16 +6,29 @@ import { IS_NATIVE_APP } from "./native.js";
 import { activeSale, SALE_NAME } from "./promo.js";
 
 // The live sale for the brand this page is on. Never inside the phone apps, where outside checkout isn't offered.
-export function currentSale() {
+function currentSale() {
   if (IS_NATIVE_APP) return null;
   return activeSale(IS_BINTROVE ? "bintrove" : IS_THEATRE4U ? "theatre4u" : null);
+}
+
+// Same, for components: a page left open past the end drops the sale by itself. It checks the clock
+// every 30 seconds because one long timer would overflow the browser's 24-day limit.
+export function useCurrentSale() {
+  const [sale, setSale] = useState(currentSale);
+  const on = !!sale;
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => { if (!currentSale()) setSale(null); }, 30000);
+    return () => clearInterval(t);
+  }, [on]);
+  return sale;
 }
 
 const LOOK = {
   theatre4u: {
     emoji: "🎭",
     headline: "20% off Theatre4u Pro for a year",
-    sub: "$12/month, or $120 for the year",
+    sub: "$12/month for 12 months, or $120 for the first year",
     bg: "linear-gradient(90deg,#140d00 0%,#241800 50%,#140d00 100%)",
     accent: "#E7B64A", text: "#F6ECD2", pillBg: "#E7B64A", pillText: "#1a1200",
   },
@@ -29,7 +42,7 @@ const LOOK = {
 };
 
 export function PromoBar() {
-  const sale = currentSale();
+  const sale = useCurrentSale();
   const d = sale ? { ...LOOK[sale.brand], code: sale.code } : null;
   const bar = useRef(null);
   const [hidden, setHidden] = useState(() => {
@@ -94,7 +107,7 @@ export function PromoBar() {
           {d.code}
           <span style={{ fontSize: 11, fontWeight: 700 }}>{copied ? "✓ Copied" : "⧉"}</span>
         </button>
-        <span style={{ fontSize: 12, opacity: .8 }}>Ends&nbsp;Jan&nbsp;31</span>
+        <span style={{ fontSize: 12, opacity: .8 }}>Offer&nbsp;ends&nbsp;Jan&nbsp;31</span>
         <button onClick={dismiss} aria-label="Dismiss" style={{
           position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)",
           background: "none", border: "none", color: d.text, opacity: .7, fontSize: 20,

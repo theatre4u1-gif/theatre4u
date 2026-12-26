@@ -31,9 +31,13 @@ export function withSaleCode(link, sale) {
 
 const hasOwnRate = (org) => !!org.founding_member || Number(org.assigned_discount_percent) > 0;
 
-// A new purchase at the sale price: no subscription yet and no better personal rate.
+// District and ArtsTracker programs may pay by check or PO, so they can have a plan with no subscription.
+// The sale is for Pro only, and buying Pro would move them down to it. (BinTrove homes are "free" or "pro" here.)
+const onFreeOrPro = (org) => ["free", "pro"].includes(org.plan || "free");
+
+// A new purchase at the sale price: no subscription yet, no bigger plan and no better personal rate.
 export function canBuyOnSale(org) {
-  return !!org && !org.stripe_subscription_id && !hasOwnRate(org) && !isComped(org);
+  return !!org && onFreeOrPro(org) && !org.stripe_subscription_id && !hasOwnRate(org) && !isComped(org);
 }
 
 // Already paying full price for Pro: we add the discount to the plan they have,

@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
 import { APP_NAME, LOGO_ICON, LOGO_FULL, IS_ARTSTRACKER, APP_URL, APP_EMAIL } from "./config.js";
-import { currentSale } from "./promo-bar.jsx";
+import { useCurrentSale } from "./promo-bar.jsx";
 import { salePrice } from "./promo.js";
 import { getRefCode } from "./helpers.js";
 import { CAT_MAP } from "./inventory.js";
@@ -90,7 +90,7 @@ export function LandingPage({onSignIn, onSignUp, onTakeTour=null}){
   // ArtsTracker door renames: "Backstage Exchange" → "The Exchange", "Stage Points" → "ArtsPoints".
   const XCHG = IS_ARTSTRACKER ? "The Exchange" : "Backstage Exchange";
   const PTS  = IS_ARTSTRACKER ? "ArtsPoints" : "Stage Points";
-  const sale = currentSale();
+  const sale = useCurrentSale();
   const singlePlans=[
     {name:"Free",price:"$0",period:"forever",color:"rgba(255,255,255,.15)",textColor:"rgba(255,255,255,.7)",features:["Up to 25 inventory items","QR labels & photos","Productions tracking","Browse "+XCHG,"Community Board"],cta:"Get Started",primary:false},
     {name:"Pro",price:"$15",period:"/month",annual:"$150/year",color:"linear-gradient(135deg,var(--gold),var(--goldd))",textColor:"#1a0f00",features:["Unlimited inventory","Full "+XCHG+" access",PTS,"Reports & CSV export","Funding Tracker","Mobile app","Messages & requests"],cta:"Start Pro",primary:true},

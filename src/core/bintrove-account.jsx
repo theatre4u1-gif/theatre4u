@@ -5,7 +5,7 @@ import React, { useState, useEffect } from "react";
 import { SB, callEdgeFn } from "./supabase.js";
 import { BINTROVE_PLANS_DEF, BINTROVE_LINKS, stripeLink, scanLimitFor } from "./plans.js";
 import { AccountInvoices } from "./billing.jsx";
-import { currentSale } from "./promo-bar.jsx";
+import { useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, salePrice, withSaleCode } from "./promo.js";
 
 // Start of the current scan period for a plan (mirrors scan-item edge function).
@@ -30,7 +30,8 @@ export function BinTroveAccount({ user, org }) {
   const [scans, setScans] = useState(null);
   const orgId = org?.id || user?.id;
   const scanDef = scanLimitFor(plan);
-  const sale = canBuyOnSale(org) ? currentSale() : null;
+  const liveSale = useCurrentSale();
+  const sale = canBuyOnSale(org) ? liveSale : null;
 
   useEffect(() => {
     let live = true;
@@ -154,7 +155,7 @@ export function BinTroveAccount({ user, org }) {
         <div style={card}>
           <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>Need more room?</div>
           <div style={{ color: MUT, fontSize: 14, marginBottom: 16 }}>Upgrade any time — billed yearly, cancel whenever. More bins, more items, household sharing.</div>
-          {sale && <div style={{ background: "#FBF4E6", border: "1px solid " + GOLD, borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 16 }}><b>New Year: 20% off your first year.</b> Code {sale.code} is added at checkout. Ends January 31.</div>}
+          {sale && <div style={{ background: "#FBF4E6", border: "1px solid " + GOLD, borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 16 }}><b>New Year: 20% off your first year.</b> Code {sale.code} is added at checkout. Offer ends January 31.</div>}
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             {ORDER.filter(id => id !== "free").map(tierCard)}
           </div>
