@@ -15,6 +15,7 @@ import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../li
 import { CSVImport } from "./marketplace.jsx";
 import { ItemForm, ItemDetail, uploadPhoto } from "./items.jsx";
 import { recallBin, pickDefaultBin, rememberBin, capMessage } from "./bin-link.js";
+import { notYoursMessage } from "./bintrove-scan.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
@@ -71,9 +72,19 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     setLocFilter(deepLinkLocationId);
     (async()=>{
       try {
-        const {data} = await SB.from("storage_locations")
+        const {data,error} = await SB.from("storage_locations")
           .select("name,code,description").eq("id", deepLinkLocationId).single();
         if (data) setLocFilterName(data);
+        if (IS_BINTROVE && data) {
+          // The scan asks for everything in this bin, so filters left on from last time come off.
+          setScanMsg(""); setSrch(""); setCatF("all"); setCondF("all"); setAvailF("all"); setMktF("all"); setTagF(new Set());
+          setView(v=>v==="locations"?"grid":v);
+        } else if (IS_BINTROVE) {
+          // PGRST116 = no such row for this account; 22P02 = the code isn't a bin id at all.
+          setLocFilter("all"); setLocFilterName(null);
+          setScanMsg(error && !["PGRST116","22P02"].includes(error.code)
+            ? "Couldn't open that bin. Check your connection and scan it again." : notYoursMessage("bin"));
+        }
       } catch(e){}
       if (onDeepLinkConsumed) onDeepLinkConsumed();
     })();
@@ -136,6 +147,15 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     if(!deepLinkItemId) return;
     const found = (itemsRaw||[]).find(i => String(i.display_id)===String(deepLinkItemId) || String(i.id)===String(deepLinkItemId));
     if(found){ setActive(found); setModal("d"); setScanMsg(""); }
+    else if(IS_BINTROVE){
+      // Not in the loaded list: it may have been added on another device since. Row security
+      // only returns this household's own items.
+      (async()=>{
+        const {data,error}=await SB.from("items").select("*").eq("id",deepLinkItemId).maybeSingle();
+        if(data){ setActive(data); setModal("d"); setScanMsg(""); }
+        else setScanMsg(error?"Couldn't open that item. Check your connection and scan it again.":notYoursMessage("item"));
+      })();
+    }
     else { setScanMsg("That code didn't match an item in your inventory."); }
     onDeepLinkItemConsumed && onDeepLinkItemConsumed();
   },[deepLinkItemId]);

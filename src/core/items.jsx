@@ -758,7 +758,7 @@ export function ItemDetail({item,onEdit,onDelete,userId=null,schoolName=null, ca
           <div>
             <div style={{fontFamily:"'Lora',serif",fontWeight:600,fontSize:14,marginBottom:2}}>{item.name}</div>
             {item.display_id&&<div style={{fontSize:12,fontWeight:800,color:"var(--amber)",fontFamily:"monospace",letterSpacing:1,marginBottom:4}}>{item.display_id}</div>}
-            <p style={{fontSize:12,color:"var(--muted)",lineHeight:1.5,marginBottom:10}}>Print and attach to the item or storage bin. Anyone can scan it to look up details instantly.</p>
+            <p style={{fontSize:12,color:"var(--muted)",lineHeight:1.5,marginBottom:10}}>{IS_BINTROVE ? "Print and attach to the item. Scan it with your phone to open these details. Only your account can see them." : "Print and attach to the item or storage bin. Anyone can scan it to look up details instantly."}</p>
             <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
               <button className="btn btn-o btn-sm" onClick={printQR}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>

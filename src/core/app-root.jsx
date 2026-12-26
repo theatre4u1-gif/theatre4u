@@ -24,6 +24,7 @@ import { ExternalLoans } from "./external-loans.jsx";
 import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBTITLE, APP_EMAIL, APP_URL, ADMIN_EMAILS, isAdminEmail, ADMIN_EMAIL, LOGO_ICON, FAVICON, TOUCH_ICON, LOGO_FULL, LOGO_MARK, SUPABASE_URL } from "./config.js";
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
 import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
+import { saveScan, takeScan } from "./bintrove-scan.js";
 import { BlackFridayBar } from "./blackfriday.jsx";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
@@ -718,6 +719,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     window.history.replaceState({ t4uPage: "dashboard" }, "", window.location.pathname);
     const onPop = (e) => {
       const p = e.state?.t4uPage;
+      // BinTrove: a label scanned into an open tab also lands here, with no state. Leave the
+      // address alone so the hashchange handler above can read which label it was.
+      if (!p && IS_BINTROVE && /^#\/(item|location)\//.test(window.location.hash)) return;
       if (p) {
         setPage(p); setMob(false); setActiveSchool(null);
       } else {
@@ -900,6 +904,27 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     }
   }, [deepLinkLocation, loaded, user]);
 
+  // BinTrove: an item label opens that item inside the household's own account. (The public item
+  // page below reads the schools' database, which never holds BinTrove items.) A scan made while
+  // signed out is kept through sign-in, including the round trip to Google or Apple.
+  const btScan = !IS_BINTROVE ? null
+    : publicItemId ? { kind:"item", id:publicItemId.trim() }
+    : deepLinkLocation ? { kind:"bin", id:deepLinkLocation } : null;
+  useEffect(()=>{
+    if (!IS_BINTROVE || !authChk) return;
+    if (!user) { if (btScan) saveScan(btScan); return; }
+    if (!loaded) return;
+    const saved = takeScan();
+    const scan = btScan || saved;
+    if (!scan) return;
+    if (scan.kind==="bin") { if (!deepLinkLocation) setDeepLinkLocation(scan.id); return; }
+    setPublicItemId(null);
+    setDeepLinkItem(scan.id);
+    setPage("inventory");
+    window.history.replaceState({}, "", window.location.pathname);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [btScan?.kind, btScan?.id, authChk, user, loaded]);
+
   const isAdmin = isAdminEmail(user?.email);
   // Count of student-submitted items awaiting review — only reviewers (owner/director/
   // program director) see the badge.
@@ -946,7 +971,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // ── Public item page — no auth required ─────────────────────────────────────
   if (publicOrgSlug) return <PublicOrgPage slug={publicOrgSlug} />;
-  if (publicItemId) return <PublicItemPage itemId={publicItemId} />;
+  if (publicItemId && !IS_BINTROVE) return <PublicItemPage itemId={publicItemId} />;
 
   // ── Native app: mobile home screen ──────────────────────────────────────
   // Only inside the iOS/Android shell, and only once signed in. The website
@@ -979,7 +1004,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // BinTrove (app.bintrove.com): logged-out users get the consumer sign-up/sign-in — NOT the school landing.
   // Only triggers when IS_BINTROVE; Theatre4u/ArtsTracker are byte-identical.
-  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><BlackFridayBar/><BinTroveAuthScreen onAuth={u=>{setUser(u);}}/></>);
+  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><BlackFridayBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} onAuth={u=>{setUser(u);}}/></>);
 
   // Native app, not signed in → full-screen mobile sign-in (no desktop landing page).
   if(!user && IS_NATIVE_APP) return(
