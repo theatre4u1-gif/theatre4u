@@ -1,7 +1,7 @@
 // INVENTORY PAGE — extracted from App.jsx (modularization).
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { APP_HOST, IS_BINTROVE, SUPABASE_URL } from "./config.js";
-import { SB } from "./supabase.js";
+import { SB, callEdgeFn } from "./supabase.js";
 import { Modal, HeroImg, CatCard, CatThumb } from "./ui.jsx";
 import { Ic } from "./icons.jsx";
 import { EM } from "./messages.js";
@@ -240,52 +240,6 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const[autoCatRunning, setAutoCatRunning] = useState(false);
   const[autoCatMsg,     setAutoCatMsg]     = useState("");
 
-  // Auto-categorize selected items using Claude AI
-  const autoCategorizeSel = async () => {
-    if (selected.size === 0) return;
-    setAutoCatRunning(true);
-    setAutoCatMsg("Analyzing items…");
-    const ids = [...selected];
-    const toProcess = rows.filter(i => ids.includes(i.id));
-    let updated = 0, failed = 0;
-
-    for (const item of toProcess) {
-      try {
-        const vCatIds = getCats(vVertical).map(c=>c.id);
-        const prompt = "You are categorizing " + vCfg.label + " program inventory items. "
-          + "Given the item name and notes, return ONLY the single best category ID from this list: "
-          + vCatIds.join(", ") + ". "
-          + "Return only the category ID, nothing else. "
-          + "Item name: " + item.name + ". "
-          + (item.notes ? "Notes: " + item.notes + "." : "");
-
-        const res = await fetch("https://ldmmphwivnnboyhlxipl.supabase.co/functions/v1/ai-help", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: prompt, context: "categorize" }),
-        });
-        const json = await res.json();
-        const raw  = (json.reply || json.response || json.content || "").trim().toLowerCase();
-        const VALID = getCats(vVertical).map(c=>c.id);
-        const cat   = VALID.find(c => raw.includes(c));
-        if (cat && cat !== item.category) {
-          const { error } = await SB.from("items").update({ category: cat }).eq("id", item.id);
-          if (!error) { onEdit({ ...item, category: cat }); setRows(prev=>prev.map(r=>r.id===item.id?{...r,category:cat}:r)); updated++; }
-          else failed++;
-        } else {
-          updated++; // already correct or no change needed
-        }
-        setAutoCatMsg("Analyzing… " + (updated + failed) + "/" + toProcess.length);
-      } catch(e) { failed++; }
-    }
-
-    setAutoCatMsg("✅ Done — " + updated + " item" + (updated!==1?"s":"") + " categorized"
-      + (failed > 0 ? ", " + failed + " failed" : ""));
-    setAutoCatRunning(false);
-    setSelected(new Set());
-    setTimeout(() => setAutoCatMsg(""), 4000);
-  };
-
   const toggleSelect = (id) => setSelected(prev => {
     const n = new Set(prev);
     n.has(id) ? n.delete(id) : n.add(id);
@@ -346,6 +300,50 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     if(done.length){ onItemsPatched?.(done,put); refetch(); }
     if(done.length<ids.length) alert(done.length?"Only "+done.length+" of "+ids.length+" were moved. Please try again.":"Couldn't move those. Please try again.");
     return done.length===ids.length&&bin;
+  };
+
+  // Auto-categorize: fills in items that have no category or are in "Other". Anything already in a real
+  // category is left alone, and the save checks that again in case someone picked one in the meantime.
+  // Each department's items are sorted with that department's own categories. A department that renamed
+  // "Other" is using it as a real category, so there only items with no category at all are sorted.
+  const deptOf = i => IS_BINTROVE ? vVertical : (i.vertical||vVertical);
+  const otherIsReal = dept => !!org?.category_labels?.[dept+":other"];
+  const noCategory = i => !i.category || (i.category==="other"&&!otherIsReal(deptOf(i)));
+  const autoCategorizeSel = async () => {
+    const picked=rows.filter(i=>selected.has(i.id)), todo=picked.filter(noCategory), kept=picked.length-todo.length, hidden=selected.size-picked.length;
+    const say=text=>{ if(IS_BINTROVE) setSavedMsg({text}); else { setAutoCatMsg("✅ "+text); setTimeout(()=>setAutoCatMsg(""),8000); } };
+    const leftAlone=(kept?" "+(kept===1?"1 already had a category, so it was":kept+" already had a category, so they were")+" left alone.":"")
+      +(hidden?" "+hidden+" you picked "+(hidden===1?"isn’t":"aren’t")+" in this list, so "+(hidden===1?"it was":"they were")+" skipped.":"");
+    if(!todo.length) return say("Nothing to sort."+leftAlone);
+    setAutoCatRunning(true); setAutoCatMsg("");
+    const moved=[], sorry="Couldn't sort those right now. Please try again.", unsaved="Some couldn't be saved. Please try again."; let problem="", taken=0;
+    try {
+      const token=(await SB.auth.getSession()).data?.session?.access_token;
+      for(const dept of new Set(todo.map(deptOf))){
+        const categories=getCatsMerged(dept).map(c=>({id:c.id,label:c.label}));
+        for(const part of inChunks(todo.filter(i=>deptOf(i)===dept).map(i=>i.id))){
+          const r=await callEdgeFn("sort-items",{org_id:userId,ids:part,vertical:dept,categories},token);
+          if(!r?.categories){ problem=r?.message||sorry; break; }
+          const real=otherIsReal(dept)||!!r.other_renamed, byCat={};
+          for(const id of part){ const c=r.categories[id]; if(categories.some(x=>x.id===c)&&(c!=="other"||real)) (byCat[c]=byCat[c]||[]).push(id); }
+          for(const [category,list] of Object.entries(byCat)){
+            // Two plain saves: some database versions refuse one save that says "none or Other".
+            const save=()=>SB.from("items").update({category}).in("id",list).eq("org_id",userId);
+            const tries=[await save().in("category",real?[""]:["other",""]).select("id"), await save().is("category",null).select("id")];
+            const done=tries.flatMap(t=>(t.data||[]).map(x=>x.id));
+            if(done.length){ moved.push(...done); onItemsPatched?.(done,{category}); }
+            if(tries.some(t=>t.error)) problem=unsaved; else taken+=list.length-done.length;
+          }
+        }
+        if(problem) break;
+      }
+    } catch(e) { problem=sorry; }
+    setAutoCatRunning(false);
+    if(moved.length||taken) refetch();
+    if(problem) return alert((moved.length?itemsWord(moved.length)+" sorted. ":"")+problem);
+    const stay=todo.length-moved.length;
+    setSelected(new Set()); if(IS_BINTROVE) setSelectMode(false);
+    say((moved.length?itemsWord(moved.length)+" sorted into categories.":"Nothing new to sort.")+(stay?" "+stay+" stayed as "+(stay===1?"it was":"they were")+".":"")+leftAlone);
   };
 
   const applyBulkEdit = async () => {
@@ -760,12 +758,12 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             {/* Auto-categorize — shown when items are selected */}
             {selected.size>0&&(
               <button onClick={autoCategorizeSel} disabled={autoCatRunning}
-                title="Use AI to suggest the best category for each selected item based on its name and description"
+                title="Picks a category for selected items that don't have one yet, from their names and notes"
                 style={{padding:"5px 13px",borderRadius:6,border:"1px solid rgba(212,168,67,.4)",
                   background:"rgba(212,168,67,.1)",color:"var(--goldink)",fontSize:12,fontWeight:700,
                   cursor:autoCatRunning?"not-allowed":"pointer",fontFamily:"inherit",
                   display:"flex",alignItems:"center",gap:5,flexShrink:0}}>
-                {autoCatRunning ? "✨ Analyzing…" : "✨ Auto-categorize"}
+                {autoCatRunning ? "✨ Sorting…" : "✨ Auto-categorize"}
               </button>
             )}
             {autoCatMsg&&<span style={{fontSize:12,fontWeight:700,
