@@ -471,8 +471,9 @@ export function GoogleProfileSetup({user, onDone}){
         const pendingCode = localStorage.getItem("t4u_pending_join_code");
         if(pendingCode){
           localStorage.removeItem("t4u_pending_join_code");
-          const{error}=await SB.rpc("accept_team_invite_by_code",{p_code:pendingCode});
-          if(!error){ onDone(); return; }
+          const{data,error}=await SB.rpc("accept_team_invite_by_code",{p_code:pendingCode});
+          if(!error && (data?.success || data?.error?.includes("Already a member"))){ onDone(); return; }
+          setErr("That join code isn't working. It may have expired or been replaced. Ask your director for a new one, then open the new link. Only fill this in if you are setting up your own program.");
         }
       }catch(e){}
       setCheckingInvite(false);
