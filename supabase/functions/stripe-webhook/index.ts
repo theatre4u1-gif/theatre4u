@@ -83,6 +83,17 @@ function extractPriceId(data: Record<string, unknown>): string | undefined {
   }
 }
 
+// Every price ID on a subscription or invoice event. Newer Stripe versions put an invoice line's
+// price under pricing.price_details; older ones use price (or plan).
+function eventPriceIds(eventType: string, data: Record<string, any>): string[] {
+  const lines = eventType.startsWith("customer.subscription.") ? data.items?.data
+    : eventType.startsWith("invoice.") ? data.lines?.data : [];
+  return (lines ?? []).map((l: any) => {
+    const p = l?.pricing?.price_details?.price ?? l?.price ?? l?.plan;
+    return typeof p === "string" ? p : p?.id;
+  }).filter(Boolean);
+}
+
 async function sendPaymentAlert(params: {
   eventType: string; orgName: string; orgEmail: string;
   plan: string; interval: string; amountCents: number;
@@ -373,6 +384,18 @@ Deno.serve(async (req: Request) => {
   // Wrap entire handler in try/catch so we always return 200
   // A non-200 response causes Stripe to retry endlessly
   try {
+    // Both projects receive every event from the one Stripe account. Subscription and invoice events
+    // for the other brand stop here: no receipt, no alert, no write. (Checkout has its own guard
+    // below, because its event does not carry the price.)
+    const priceIds   = eventPriceIds(eventType, data as Record<string, any>);
+    const ownPrices  = IS_BINTROVE_PROJECT ? PRICE_TO_HOME : PRICE_TO_PLAN;
+    const elsePrices = IS_BINTROVE_PROJECT ? PRICE_TO_PLAN : PRICE_TO_HOME;
+    const isOwnPrice = priceIds.some(id => ownPrices[id]);
+    if (!isOwnPrice && priceIds.some(id => elsePrices[id])) {
+      console.log("stripe-webhook: ignoring cross-brand event", { eventType, eventId, project: PROJECT_BRAND });
+      return new Response(JSON.stringify({ received: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
     switch (eventType) {
 
       case "checkout.session.completed": {
@@ -635,7 +658,9 @@ Deno.serve(async (req: Request) => {
         // Customer receipt on EVERY paid invoice (first charge + renewals). Separate from the
         // revenue log below, which skips the first charge to avoid double-counting with
         // checkout.session.completed — receipts should go out every time, including the first.
-        await sendReceiptEmail(
+        // On BinTrove, an invoice with neither a BinTrove price nor a BinTrove account (an old or
+        // custom schools invoice, say) is not ours to receipt; the schools webhook sends that one.
+        if (org || isOwnPrice || !IS_BINTROVE_PROJECT) await sendReceiptEmail(
           data,
           ((data.customer_email as string) || org?.email || "").toLowerCase().trim(),
           org ? brandForOrg(org) : DEFAULT_WBRAND,

@@ -1,3 +1,6 @@
+// send-sequence-email v9 — students no longer get program-owner emails (2026-12-27)
+//   Joining a school with Google and a join code also creates an empty program for the student,
+//   which put them in this sequence. See isStudentAccount below. BinTrove homes are unaffected.
 // send-sequence-email v8 — + monthly "something new" re-engagement series (2026-10-13)
 //   Onboarding 0-6 unchanged. New `monthly:true` mode reads per-org usage and sends the
 //   most-relevant unseen tip (ARTS_TIPS / HOME_TIPS), recycling oldest-first. Logs to
@@ -586,6 +589,31 @@ async function sendEmail(to:string,num:number,name:string,org:string,key:string,
   return d.id as string;
 }
 
+// ── Students and student-tier helpers don't get program-owner emails ──
+// Two signs, either is enough:
+//   1. The address is a student address (student.*, students.*, stu.*, or a listed school domain).
+//   2. The person's only roles are crew/house in someone else's program, and their own program is
+//      an empty free one. Staff who joined with the crew code keep their emails when their domain
+//      is listed in STAFF_DOMAINS (districts whose students use a different domain).
+const STUDENT_DOMAINS=['g.coppellisd.com'];
+const STAFF_DOMAINS=['hbuhsd.edu','coppellisd.com'];
+const domainOf=(email?:string)=>String(email||'').trim().toLowerCase().split('@').pop()||'';
+const isStudentAddress=(email?:string)=>{
+  const d=domainOf(email);
+  return STUDENT_DOMAINS.includes(d)||/^(.+\.)?(students?|stu)\..+\..+$/.test(d);
+};
+async function isStudentAccount(SB:any,org:any):Promise<boolean>{
+  if((org.vertical||'theatre')==='home'||org.org_type==='home')return false;
+  if(isStudentAddress(org.email))return true;
+  if(STAFF_DOMAINS.includes(domainOf(org.email))||(org.plan||'free')!=='free')return false;
+  const{data:roles,error}=await SB.from('org_members').select('role').eq('user_id',org.owner_id||org.id).neq('org_id',org.id);
+  if(error)throw new Error('org_members: '+error.message);
+  if(!roles?.length||!roles.every((m:any)=>['crew','house'].includes(m.role)))return false;
+  const{count,error:itemsErr}=await SB.from('items').select('id',{count:'exact',head:true}).eq('org_id',org.id);
+  if(itemsErr)throw new Error('items: '+itemsErr.message);
+  return !count;
+}
+
 Deno.serve(async(req:Request)=>{
   if(req.method==='OPTIONS')return new Response(null,{status:200,headers:CORS});
   const KEY=Deno.env.get('RESEND_API_KEY');
@@ -597,10 +625,15 @@ Deno.serve(async(req:Request)=>{
     // ── Monthly "something new" re-engagement (usage-responsive; recycles).
     if(monthly){
       if(!org_id)return new Response(JSON.stringify({error:'org_id required for monthly'}),{status:400,headers:{...CORS,'Content-Type':'application/json'}});
-      const{data:org}=await SB.from('orgs').select('id,name,email,director_name,plan,vertical,org_type,home_plan,signup_domain,email_opt_out,unsubscribe_token,account_status,deleted_at,created_at').eq('id',org_id).single();
+      const{data:org}=await SB.from('orgs').select('id,name,email,director_name,owner_id,plan,vertical,org_type,home_plan,signup_domain,email_opt_out,unsubscribe_token,account_status,deleted_at,created_at').eq('id',org_id).single();
       if(!org)return new Response(JSON.stringify({error:'org not found'}),{status:404,headers:{...CORS,'Content-Type':'application/json'}});
       if(org.email_opt_out||org.deleted_at||['closed','deleted'].includes(org.account_status))return new Response(JSON.stringify({ok:true,skipped:'opted out or closed'}),{headers:{...CORS,'Content-Type':'application/json'}});
       const B=brandFor(org.signup_domain,org.vertical,org.org_type), V=vertFor(org.vertical,org.org_type);
+      if(await isStudentAccount(SB,org)){
+        // Cadence marker, like skipped_inactive below, so students don't use up the daily cap.
+        await SB.from('email_monthly_log').insert({org_id,tip_id:'none',brand:B.plain,status:'skipped_student'});
+        return new Response(JSON.stringify({ok:true,skipped:'student account'}),{headers:{...CORS,'Content-Type':'application/json'}});
+      }
       const u=await getUsage(SB,org_id,org.created_at);
       // Never-activated guard: 0 items and >90 days old → stop pinging (log a cadence marker so
       // the scheduler won't re-call for the cadence window; resumes automatically if they add items).
@@ -624,6 +657,7 @@ Deno.serve(async(req:Request)=>{
 
     if(email_num===0){
       if(!lead_email)return new Response(JSON.stringify({error:'lead_email required for email 0'}),{status:400,headers:{...CORS,'Content-Type':'application/json'}});
+      if(isStudentAddress(lead_email))return new Response(JSON.stringify({ok:true,skipped:'student address'}),{headers:{...CORS,'Content-Type':'application/json'}});
       const B=BRANDS.theatre4u, V=VERTS.theatre; // beta leads are theatre-era
       const rid=await sendEmail(lead_email,0,lead_name||'there',lead_org||'your program',KEY,B,V);
       return new Response(JSON.stringify({ok:true,email_num:0,to:lead_email,resend_id:rid}),{headers:{...CORS,'Content-Type':'application/json'}});
@@ -632,10 +666,18 @@ Deno.serve(async(req:Request)=>{
     if(!org_id||!email_num)return new Response(JSON.stringify({error:'org_id and email_num required'}),{status:400,headers:{...CORS,'Content-Type':'application/json'}});
     const{data:ex}=await SB.from('email_sequence').select('id').eq('org_id',org_id).eq('email_num',email_num).maybeSingle();
     if(ex)return new Response(JSON.stringify({ok:true,skipped:'already sent'}),{headers:{...CORS,'Content-Type':'application/json'}});
-    const{data:org}=await SB.from('orgs').select('id,name,email,director_name,plan,vertical,org_type,signup_domain,email_opt_out,unsubscribe_token,account_status,deleted_at').eq('id',org_id).single();
+    const{data:org}=await SB.from('orgs').select('id,name,email,director_name,owner_id,plan,vertical,org_type,signup_domain,email_opt_out,unsubscribe_token,account_status,deleted_at').eq('id',org_id).single();
     if(!org)return new Response(JSON.stringify({error:'org not found'}),{status:404,headers:{...CORS,'Content-Type':'application/json'}});
     if(org.email_opt_out||org.deleted_at||['closed','deleted'].includes(org.account_status))return new Response(JSON.stringify({ok:true,skipped:'opted out or closed'}),{headers:{...CORS,'Content-Type':'application/json'}});
     const B=brandFor(org.signup_domain,org.vertical,org.org_type), V=vertFor(org.vertical,org.org_type);
+    let student=await isStudentAccount(SB,org);
+    // The welcome goes out within seconds of sign-up, and a join code is applied a second or two
+    // after it, so give the join a moment to land and look again.
+    if(!student&&email_num===1&&B.plain!=='BinTrove'){
+      await new Promise(r=>setTimeout(r,3000));
+      student=await isStudentAccount(SB,org);
+    }
+    if(student)return new Response(JSON.stringify({ok:true,skipped:'student account'}),{headers:{...CORS,'Content-Type':'application/json'}});
     const name=org.director_name||org.name||'there';
     const unsubUrl=`${Deno.env.get('SUPABASE_URL')}/functions/v1/unsubscribe/${org.unsubscribe_token}`;
     const rid=await sendEmail(org.email,email_num,name,org.name,KEY,B,V,unsubUrl);
