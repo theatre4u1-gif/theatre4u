@@ -23,6 +23,7 @@ import { FundingPage } from "./funding.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
 import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBTITLE, APP_EMAIL, APP_URL, ADMIN_EMAILS, isAdminEmail, ADMIN_EMAIL, LOGO_ICON, FAVICON, TOUCH_ICON, LOGO_FULL, LOGO_MARK, SUPABASE_URL } from "./config.js";
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
+import { ClosedHome } from "./bintrove-close.jsx";
 import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
 import { saveScan, takeScan } from "./bintrove-scan.js";
 import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
@@ -134,6 +135,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [plan,setPlanState] = useState("free"); // derived from org.plan
   const [page,setPage]     = useState("dashboard");
   const [addSignal,setAddSignal] = useState(0); // bump to auto-open the Add-Item form on the inventory page
+  const [closedHome,setClosedHome] = useState(null); // BinTrove: this person closed their account
+  const [binSignal,setBinSignal] = useState(0); // BinTrove: bump to open "Add a bin" there. All three go back to 0 once used.
   const [scanSignal,setScanSignal] = useState(0); // BinTrove: bump to auto-open "Scan several items" there
   const [deepLinkItem,setDeepLinkItem] = useState(null); // scanned item id → open its detail in-app
   const [legalPage,setLegalPage] = useState(null);
@@ -351,6 +354,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // now sees all owned programs in the switcher, not just the one whose id === user.id.
       // Owned entries take precedence over a membership on the same org (owner > member).
       const { data: ownedOrgs } = await SB.from("orgs").select("*").eq("owner_id", user.id);
+      // BinTrove: closing covers the whole sign-in, so this comes before any home, shared ones too.
+      const closed = IS_BINTROVE && (ownedOrgs || []).find(o => o.id === user.id && o.account_status && o.account_status !== "active");
+      if (closed) { setClosedHome(closed); setLoaded(true); return; }
       let memberList = (ownedOrgs || []).map(o => ({ org_id: o.id, role: null, orgs: o, _own: true }));
       for (const m of (memberRows || [])) {
         if (!memberList.some(e => e.org_id === m.org_id)) memberList = [...memberList, m];
@@ -575,12 +581,13 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     if(!row.rack_slot      || row.rack_slot==="")        row.rack_slot        = null;
     return row;
   };
-  const add = useCallback(async(item)=>{
+  const add = useCallback(async(item,{stay=false}={})=>{
     const row=sanitizeItemRow({...item,org_id:activeOrgId, vertical: item.vertical || activeVertical || org?.vertical || "theatre"});
     const{data,error}=await SB.from("items").insert(row).select().single();
     if(error){
       if(IS_BINTROVE && /BINTROVE_CAP/.test(error.message||"")){
         if(org?._isMember){ alert("This home has reached its plan's item limit. Its owner can upgrade to add more."); return null; }
+        if(stay){ alert("You've reached your plan's item limit. Upgrade on the Account page to add more."); return null; } // a scanned list is still open
         alert("You've reached your plan's item limit. Upgrade to add more — opening your account.");
         setMob(false); setPage("profile"); return null;
       }
@@ -1049,6 +1056,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   // Only triggers when IS_BINTROVE; Theatre4u/ArtsTracker are byte-identical.
   if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} invite={homeInvite?homeInviteFor:null} onAuth={u=>{setUser(u);}}/></>);
 
+  if(closedHome) return <ClosedHome home={closedHome} onSignOut={async()=>{ try{ await SB.auth.signOut(); }catch(e){} window.location.href="/"; }}/>;
+
   // Native app, not signed in → full-screen mobile sign-in (no desktop landing page).
   if(!user && IS_NATIVE_APP) return(
     <>
@@ -1383,9 +1392,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     }}/>}
                   {page==="messages"    && <Messages userId={activeOrgId} orgName={org?.name} openConvId={openConvId} onClearOpenConv={()=>setOpenConvId(null)} onUnreadChange={async()=>{ const{count}=await SB.from("messages").select("id",{count:"exact",head:true}).eq("read",false).neq("sender_id",activeOrgId); setUnreadCount(count||0); }}/>}
                   {page==="dashboard"   && (IS_BINTROVE
-                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }}/>
+                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }} openAddBin={()=>{ setBinSignal(n=>n+1); nav("inventory"); }}/>
                     : <Dashboard   items={vItems} org={viewOrg} plan={plan} pointBalance={creditBalance} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} goMarketplace={()=>nav("marketplace")} goCommunity={()=>nav("community")} goProfile={()=>nav("profile")} goPoints={()=>nav("points")}/>)}
-                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null}/>}
+                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null} onRemoved={ids=>{ const gone=new Set(ids); setItems(p=>p.filter(x=>!gone.has(x.id))); }} onItemsPatched={(ids,patch)=>{ const hit=new Set(ids); setItems(p=>p.map(x=>hit.has(x.id)?{...x,...patch}:x)); }} openBinSignal={binSignal} onSignalsUsed={IS_BINTROVE?()=>{ setAddSignal(0); setScanSignal(0); setBinSignal(0); }:null}/>}
                   {page==="inventory"   && activeSchool && (
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>

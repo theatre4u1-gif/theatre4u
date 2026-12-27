@@ -374,7 +374,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       <div className="fg"><label className="fl">Category</label><select className="fs" value={f.category} onChange={e=>upd("category",e.target.value)}>{vCATS.map(c=><option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}</select></div>
       <div className="fg"><label className="fl">Condition</label><select className="fs" value={f.condition} onChange={e=>upd("condition",e.target.value)}>{vCONDS.map(c=><option key={c}>{c}</option>)}</select></div>
       {!IS_BINTROVE && <div className="fg"><label className="fl">Size</label>
-        <input className="fi" list="t4u-size-opts" value={f.size||""} onChange={e=>upd("size",e.target.value)} placeholder="e.g. M, 6, 42 Long, 44 Waist"/>
+        <input className="fi" list="t4u-size-opts" value={f.size||""} onChange={e=>upd("size",e.target.value)} placeholder={IS_BINTROVE?"e.g. Large, Queen, 9 ft":"e.g. M, 6, 42 Long, 44 Waist"}/>
         <datalist id="t4u-size-opts">{vSIZES.map(s=><option key={s} value={s}/>)}</datalist>
       </div>}
       {customFields.length>0 && customFields.map(cf=>(
@@ -725,7 +725,7 @@ export function ItemDetail({item,onEdit,onDelete,userId=null,schoolName=null, ca
       </div>
       {(item.tags||[]).length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:16}}>{item.tags.map(t=><span key={t} style={{background:"rgba(196,118,26,.12)",color:"var(--cog)",fontSize:12.5,fontWeight:700,padding:"3px 9px",borderRadius:3}}>#{t}</span>)}</div>}
       <div className="dt-sec"><h3>Details</h3>
-        {[...(schoolName?[["School Site",<span style={{fontWeight:700,color:"#42a5f5"}}>🏫 {schoolName}</span>]]:[]),["Condition",item.condition],["Size",item.size],["Quantity",item.qty],["Availability",item.avail],["Location",item.location||"—"],...(item.custom?Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=>[k,v]):[]),["Notes",item.notes||"—"],["Added",item.added?new Date(item.added).toLocaleDateString():"—"],...(item.display_id?[["Item ID",<span style={{fontWeight:800,fontSize:14,color:"var(--amber)",fontFamily:"monospace",letterSpacing:1}}>{item.display_id}</span>]]:[]),["UUID",<span style={{fontFamily:"monospace",fontSize:11,color:"var(--faint)"}}>{item.id}</span>]].map(([l,v])=>(
+        {[...(schoolName?[["School Site",<span style={{fontWeight:700,color:"#42a5f5"}}>🏫 {schoolName}</span>]]:[]),["Condition",item.condition],["Size",item.size],["Quantity",item.qty],["Availability",item.avail],[IS_BINTROVE?"Bin":"Location",item.location||"—"],...(item.custom?Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=>[k,v]):[]),["Notes",item.notes||"—"],["Added",item.added?new Date(item.added).toLocaleDateString():"—"],...(item.display_id?[["Item ID",<span style={{fontWeight:800,fontSize:14,color:"var(--amber)",fontFamily:"monospace",letterSpacing:1}}>{item.display_id}</span>]]:[]),["UUID",<span style={{fontFamily:"monospace",fontSize:11,color:"var(--faint)"}}>{item.id}</span>]].map(([l,v])=>(
           <div className="dt-row" key={l}><span className="dt-lbl">{l}</span><span>{v}</span></div>
         ))}
       </div>

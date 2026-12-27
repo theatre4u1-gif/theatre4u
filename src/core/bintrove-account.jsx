@@ -2,11 +2,12 @@
 // (wired to the live payment links) + sign out. Rendered instead of the school profile page
 // when IS_BINTROVE. Separate file — school profile/settings are never touched.
 import React, { useState, useEffect } from "react";
-import { SB, callEdgeFn } from "./supabase.js";
+import { SB } from "./supabase.js";
 import { BINTROVE_PLANS_DEF, BINTROVE_LINKS, stripeLink, scanLimitFor } from "./plans.js";
 import { AccountInvoices } from "./billing.jsx";
 import { useCurrentSale } from "./promo-bar.jsx";
 import { ShareHomeCard, SharedWithMeCard, openOwnHome } from "./bintrove-sharing.jsx";
+import { CloseAccount } from "./bintrove-close.jsx";
 import { canBuyOnSale, salePrice, withSaleCode } from "./promo.js";
 
 // Start of the current scan period for a plan (mirrors scan-item edge function).
@@ -83,19 +84,6 @@ function OwnerAccount({ user, org }) {
     })();
     return () => { live = false; };
   }, [orgId, plan]);
-
-  const [closing, setClosing] = useState(false);
-  const closeAccount = async () => {
-    if (!window.confirm("Close your BinTrove account and delete all your bins, items, and photos? This cannot be undone.")) return;
-    setClosing(true);
-    try {
-      const { data: { session } } = await SB.auth.getSession();
-      const result = await callEdgeFn("close-org", { org_id: orgId, reason: "User requested", action: "close", is_admin_action: false }, session?.access_token);
-      if (result?.success) { try { await SB.auth.signOut(); } catch (e) {} window.location.href = "/"; return; }
-      alert(result?.error || "Something went wrong. Email hello@bintrove.com for help.");
-    } catch (e) { alert("Something went wrong. Email hello@bintrove.com for help."); }
-    setClosing(false);
-  };
 
   const wrap = accountWrap, card = accountCard;
   const Bar = ({ used, cap }) => {
@@ -221,8 +209,7 @@ function OwnerAccount({ user, org }) {
         <div style={{ fontSize: 15, marginBottom: 16 }}>{user?.email}</div>
         <button onClick={signOut} style={accountBtn}>Sign out</button>
         <div style={{ marginTop: 18, paddingTop: 16, borderTop: "1px solid " + LINE }}>
-          <button onClick={closeAccount} disabled={closing} style={{ background: "none", border: "none", color: "#b0493e", fontSize: 13, fontWeight: 600, cursor: "pointer", textDecoration: "underline" }}>{closing ? "Closing…" : "Close my account"}</button>
-          <div style={{ fontSize: 12, color: MUT, marginTop: 4 }}>Permanently deletes your account and all your bins, items, and photos.</div>
+          <CloseAccount plan={plan} onSignOut={signOut} />
         </div>
       </div>
     </div>

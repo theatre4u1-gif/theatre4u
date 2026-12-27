@@ -8,7 +8,7 @@ import { BINTROVE_PLANS_DEF } from "./plans.js";
 
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7", MUT = "#5d706d";
 
-export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
+export function BinTroveHome({ items = [], org, goInventory, openAdd, openAddBin }) {
   const add = openAdd || goInventory;
   const [bins, setBins] = useState(null);
   const orgId = org?.id;
@@ -139,13 +139,13 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
         {stat(bins == null ? "…" : bins, "Bins", "📦", binsSub)}
         {stat(itemCount, "Items", "🏷️", itemsSub)}
-        {stat((items || []).filter(i => i && i.image).length, "With photos", "📷")}
+        {stat((items || []).filter(i => i && (i.img || i.images?.length)).length, "With photos", "📷")}
       </div>
 
       {/* Quick actions */}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: itemCount > 0 ? 12 : 22 }}>
         {action("Add an item", "📸", () => add && add())}
-        {action("Add a bin", "➕", () => add && add())}
+        {action("Add a bin", "➕", () => (openAddBin || add)?.())}
         {action("Browse my bins", "🔎", () => goInventory && goInventory())}
       </div>
 
