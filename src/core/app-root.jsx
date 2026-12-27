@@ -851,11 +851,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // ── DISTRICT INVITE (district_invites) ────────────────────────────
-      const { data: invite } = await SB.from("district_invites")
-        .select("*, districts(id,name)")
-        .eq("token", pendingInvite)
-        .eq("status", "pending")
-        .single();
+      // Returns only the invite matching this token — district_invites is not publicly readable
+      const { data: invite } = await SB.rpc("get_district_invite", { p_token: pendingInvite }).maybeSingle();
       if (!invite) {
         clearInvite();
         alert("This invite link has expired or has already been used. Ask your district administrator to send a fresh invite link.");
@@ -878,7 +875,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // Check if this org is already in a different district
       const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", activeOrgId).single();
       if (currentOrg?.district_id && currentOrg.district_id !== invite.district_id) {
-        const districtName = invite.districts?.name || "this district";
+        const districtName = invite.district_name || "this district";
         const confirmed = window.confirm(
           `Your account (${currentOrg.name || user.email}) is currently linked to another district.\n\n` +
           `Accepting this invite will move your account to "${districtName}".\n\n` +
@@ -888,14 +885,13 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // Link org to district + mark invite accepted
-      const { error: joinErr } = await SB.from("orgs").update({ district_id: invite.district_id, role: "school_admin" }).eq("id", activeOrgId);
-      if(joinErr){ alert("Couldn't join the district — please try again."); return; }
-      await SB.from("district_invites").update({ status: "accepted", accepted_at: new Date().toISOString() }).eq("id", invite.id);
+      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: activeOrgId });
+      if (joinErr || !joined?.success) { alert(joined?.error || "Couldn't join the district — please try again."); return; }
       clearInvite();
       // Reload org data to pick up new district_id
       const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", activeOrgId).single();
       if (updatedOrg) setOrg(updatedOrg);
-      alert(`✓ You've joined ${invite.districts?.name || "the district"}! Your account and inventory are now linked. Welcome to ${APP_NAME}.`);
+      alert(`✓ You've joined ${invite.district_name || "the district"}! Your account and inventory are now linked. Welcome to ${APP_NAME}.`);
     })();
   }, [user, pendingInvite]);
 
