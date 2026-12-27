@@ -394,25 +394,40 @@ Deno.serve(async (req: Request) => {
 
         // ── BinTrove Move pass — one-time payment, 30-day unlimited window ──
         // Granted off the payment link's metadata.type (not a price ID). Sets home_plan=move
-        // + plan_expires_at=now+30d. A daily pg_cron job reverts expired move orgs to free.
-        // Never flips an org that already holds a paid home subscription (home_plus stays).
+        // and plan_expires_at = 30 days after the purchase. The hourly bintrove-move-expiry job
+        // returns finished passes to free. Never replaces a yearly or comped plan.
         if (data.mode === "payment" && meta?.type === "bintrove_move") {
           if (!IS_BINTROVE_PROJECT) break; // BinTrove product — ignore on the schools webhook
           const org = await findOrg(customerId, customerEmail, clientRef || undefined);
           const amt = (data.amount_total as number) || 2900;
           if (org) {
-            const { data: cur } = await sb.from("orgs").select("home_plan, stripe_subscription_id").eq("id", org.id).single();
+            // supabase-js returns errors instead of throwing, so check every result: a refused
+            // save must reach Bob as "paid but not delivered", never as a normal payment alert.
+            const { data: cur, error: readErr } = await sb.from("orgs").select("home_plan").eq("id", org.id).single();
             const curPlan = (cur?.home_plan || "free") as string;
-            const hasHomeSub = !!cur?.stripe_subscription_id && ["starter","home","home_plus"].includes(curPlan);
-            if (!hasHomeSub) {
-              await sb.from("orgs").update({
-                home_plan: "move",
-                plan_expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
-                stripe_customer_id: customerId,
-              }).eq("id", org.id);
+            let problem = readErr ? "Could not read the account: " + readErr.message : "";
+            if (!problem && ["starter","home","home_plus"].includes(curPlan)) {
+              problem = `The account is already on the ${curPlan} plan, so the pass was not applied and that plan was kept.`;
             }
-            await sendPaymentAlert({ eventType, orgName: org.name, orgEmail: org.email,
-              plan: "BinTrove Move" + (hasHomeSub ? " (kept existing sub)" : ""), interval: "one-time", amountCents: amt });
+            if (!problem) {
+              // Counted from the purchase, not from now, so a resent event never adds days.
+              const paidAt = event.created ? (event.created as number) * 1000 : Date.now();
+              const { data: saved, error: saveErr } = await sb.from("orgs").update({
+                home_plan: "move",
+                plan_expires_at: new Date(paidAt + 30 * 86400000).toISOString(),
+                // One-time checkouts often have no Stripe customer; don't blank one we already hold.
+                ...(customerId ? { stripe_customer_id: customerId } : {}),
+              }).eq("id", org.id).select("id");
+              if (saveErr) problem = "The database refused the change: " + saveErr.message;
+              else if (!saved?.length) problem = "No account was updated.";
+            }
+            if (problem) {
+              await sendErrorAlert("BinTrove Move pass paid but not delivered",
+                `Event ${eventId}, account ${org.id}. ${problem}\n\nThe customer paid $${(amt / 100).toFixed(2)}. Turn the pass on by hand or refund it.`);
+            } else {
+              await sendPaymentAlert({ eventType, orgName: org.name, orgEmail: org.email,
+                plan: "BinTrove Move", interval: "one-time", amountCents: amt });
+            }
           } else {
             await sendErrorAlert("BinTrove Move paid with no matching org",
               `A Move pass checkout completed (${eventId}) but no org matched customer ${customerId} / ${customerEmail} / ref ${clientRef}. The customer paid but was not provisioned. Provision manually (home_plan=move, plan_expires_at=now+30d).`);

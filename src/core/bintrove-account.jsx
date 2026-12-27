@@ -162,7 +162,8 @@ export function BinTroveAccount({ user, org }) {
         </div>
       )}
 
-      {moveLink && plan !== "move" && plan !== "home_plus" && (
+      {/* Free homes only: the pass never replaces a yearly plan, so a subscriber would pay for nothing. */}
+      {moveLink && plan === "free" && (
         <div style={{ ...card, borderColor: TEAL, background: "linear-gradient(135deg,#F3FBF9,#E6F4F1)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
             <div style={{ flex: "1 1 280px" }}>
