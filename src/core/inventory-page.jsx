@@ -1129,9 +1129,11 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     } catch (e) { logScanFailure(userId, "no_answer"); setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
   };
 
+  // Things saved without a bin can't be found by bin later. Say so where it's decided, but never block it.
+  const askBin = IS_BINTROVE && step === "review" && bins.length > 0 && !binId && !(newBin || "").trim();
   const binPicker = IS_BINTROVE ? (
-    <div style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
-      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>Put these in:</label>
+    <div data-testid={askBin ? "bt-ask-bin" : undefined} style={{ background: askBin ? "#FFF3D6" : "#F3FBF9", border: askBin ? "2px solid #D99A1C" : "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
+      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? Pick one so you can find them later." : "Put these in:"}</label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
           <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
@@ -1232,6 +1234,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
                   {info && info.limit != null && <div style={{ color: MUT, marginTop: 4 }}>{Math.max(0, info.limit - info.used)} scans left this period.</div>}
                 </div>
               </div>
+              {IS_BINTROVE && !partial && <div data-testid="bt-batch-missing" style={{ fontSize: 13, color: MUT, marginBottom: 12 }}>Anything missing? Add these, then take another photo.</div>}
               {partial && <div data-testid="bt-batch-partial" style={{ background: "#FFF8E8", border: "1px solid #E5C77A", borderRadius: 8, padding: "10px 12px", fontSize: 13, color: "#6b4e00", marginBottom: 12 }}>That's a full photo, so some things may be missing from this list. Add these, then take another photo of anything left out.</div>}
               {binPicker}
               <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid " + LINE, borderRadius: 10 }}>
@@ -1267,7 +1270,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
               </div>
               <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "flex-end" }}>
                 <button className="btn btn-o" onClick={onClose} disabled={adding}>Cancel</button>
-                <button className="btn btn-g" onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "")}</button>
+                <button className="btn btn-g" onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "") + (askBin ? " without a bin" : "")}</button>
               </div>
             </div>
           )}
