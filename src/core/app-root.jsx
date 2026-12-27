@@ -30,7 +30,7 @@ import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { JoinHome } from "./bintrove-sharing.jsx";
-import { captureHomeInvite, dropHomeInvite, loadSharedHomes, inviteInfo as homeInviteInfo } from "./home-sharing.js";
+import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
 import { POINT_EARN_RATES, POINTS_PER_DOLLAR, POINTS_FREE_MONTH, POINTS_MAX_BALANCE, POINTS_EXPIRE_DAYS, PLATFORM_FEE_PCT, POINTS_MIN_REDEEM, MILESTONE_POINTS } from "./points-config.js";
 import { Ic } from "./icons.jsx";
 import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight } from "./ui.jsx";
@@ -359,7 +359,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
       // Pick the active program: a saved preference if still valid, else the prior
       // default (first REAL membership), else the first owned org.
-      const savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      let savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      if (IS_BINTROVE && !savedId && memberRows.length && await ownHomeInUse(SB, user.id)) savedId = user.id;
       const firstRealRow = (memberRows && memberRows.length) ? memberRows[0] : null;
       const defaultEntry = firstRealRow
         ? (memberList.find(e => e.org_id === firstRealRow.org_id) || memberList[0] || null)

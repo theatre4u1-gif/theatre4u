@@ -10,7 +10,7 @@ import { APP_NAME, APP_EMAIL, SUPABASE_URL, APPLE_SIGNIN_ENABLED } from "./confi
 import { LegalModal } from "./ui.jsx";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey } from "./helpers.js";
-import { inviteError } from "./home-sharing.js";
+import { captureHomeInvite, inviteError, inviteLink } from "./home-sharing.js";
 import { recordSignup, isInAppBrowser, isHolidayPath } from "./bintrove-signup.js";
 import { BinTroveHolidayHeader, BinTroveHolidayMore } from "./bintrove-holiday.jsx";
 
@@ -111,8 +111,11 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
 
   // Keep any campaign tags on the copied link so the visit is still credited to its source.
   const copyLink = async () => {
-    try { await navigator.clipboard.writeText(window.location.href); setLinkCopied(true); }
-    catch (e) { window.prompt("Copy this link:", window.location.href); }
+    // An invite's secret has left the address, so put it back in the copy; a new browser needs it to join.
+    const token = invite && captureHomeInvite();
+    const link = token ? inviteLink(token, window.location.origin) : window.location.href;
+    try { await navigator.clipboard.writeText(link); setLinkCopied(true); }
+    catch (e) { window.prompt("Copy this link:", link); }
   };
 
   const oauthSignIn = async (provider) => {
@@ -180,6 +183,7 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
             <div data-testid="bt-invite-banner" style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 11, padding: "11px 14px", fontSize: 13.5, lineHeight: 1.5, color: INK, marginBottom: 14, overflowWrap: "anywhere" }}>
               {invite.ok
                 ? <><b style={{ color: TEAL_D }}>{invite.owner || "Someone"} invited you to share {invite.home}.</b> {mode === "signup" ? "Create your free account to join, or sign in if you already have one." : "Sign in to join."}</>
+                : invite.error === "used" ? <>This invite link has already been used. <b style={{ color: TEAL_D }}>If you're the one who joined, sign in to open the home.</b></>
                 : inviteError(invite.error)}
             </div>
           )}

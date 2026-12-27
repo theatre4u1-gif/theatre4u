@@ -41,7 +41,7 @@ function rpc(w, me, fn, a) {
   }
   if (fn === "cancel_home_invite") { w.invites = w.invites.filter((i) => i.id !== a.p_invite); return [{ ok: true }]; }
   if (fn === "home_invite_info") { const i = a.p_token === TOKEN && w.invites[0]; return [!i ? { ok: false, error: "not_found" } : i.used ? { ok: false, error: "used" } : { ok: true, home: "Maple Street", owner: "Dana" }]; }
-  if (fn === "accept_home_invite") { if (me === OWNER) return [{ ok: false, error: "own_home" }]; w.invites[0].used = true; w.members.push({ user_id: me, email: "lee@example.com", name: "Lee", joined_at: "2026-12-27T12:00:00Z", active: true }); return [{ ok: true, org_id: OWNER }]; }
+  if (fn === "accept_home_invite") { if (me === OWNER) return [{ ok: false, error: "own_home" }]; if (w.members.some((m) => m.user_id === me)) return [{ ok: true, org_id: OWNER, already: true }]; if (!w.invites[0] || w.invites[0].used) return [{ ok: false, error: "used" }]; w.invites[0].used = true; w.members.push({ user_id: me, email: "lee@example.com", name: "Lee", joined_at: "2026-12-27T12:00:00Z", active: true }); return [{ ok: true, org_id: OWNER }]; }
   if (fn === "remove_home_member") { w.members = w.members.filter((m) => m.user_id !== a.p_user); return [{ ok: true }]; }
   if (fn === "my_shared_homes") {
     if (!w.members.some((m) => m.user_id === me)) return [[]];
@@ -51,9 +51,9 @@ function rpc(w, me, fn, a) {
   return [null];
 }
 
-async function open(browser, w, who, { url = "/", signedIn = true, keep = null, storage = {} } = {}) {
+async function open(browser, w, who, { url = "/", signedIn = true, keep = null, storage = {}, userAgent } = {}) {
   const session = sessionFor(who, who === OWNER ? "dana@example.com" : "lee@example.com");
-  const ctx = keep || await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: "block", permissions: ["clipboard-read", "clipboard-write"] });
+  const ctx = keep || await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: "block", ...(userAgent ? { userAgent } : {}), permissions: ["clipboard-read", "clipboard-write"] });
   const sees = () => [who, ...(w.members.some((m) => m.user_id === who) && !w.paused ? [OWNER] : [])]; // whose rows the access rules return
   await ctx.addInitScript(([s, extra]) => {
     if (sessionStorage.getItem("_seeded")) return;
@@ -177,6 +177,33 @@ const activeHome = (t) => t.page.evaluate(() => localStorage.getItem("t4u_active
     ok(await activeHome(p) === OWNER, "and stays there");
     ok(!p.errors.length, "no page errors", p.errors); await p.ctx.close();
   });
+  step("Someone who already joined taps their link again", async () => {
+    const w = joined(); w.invites.push({ id: "i", used: true });
+    const p = await open(browser, w, PARTNER, { url: "/#/join/" + TOKEN, storage: { t4u_active_program: PARTNER } });
+    ok(await p.has("Warm white lights") && await activeHome(p) === OWNER, "signed in: opens the shared home", await p.text());
+    ok(!(await p.has("This invite can't be used", 800)) && w.members.length === 1, "with no error and no second membership");
+    ok(!p.errors.length, "no page errors", p.errors); await p.ctx.close();
+    const q = await open(browser, w, PARTNER, { url: "/#/join/" + TOKEN, signedIn: false });
+    ok(await q.has(/If you're the one who joined, sign in/), "signed out: told to sign in", await q.text());
+    await q.ctx.close();
+  });
+  step("Invite opened inside Facebook's browser", async () => {
+    const w = world(); w.invites.push({ id: "i" });
+    const p = await open(browser, w, PARTNER, { url: "/#/join/" + TOKEN, signedIn: false, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/480.0]" });
+    await p.has("Dana invited you"); await p.page.getByRole("button", { name: "Copy the link" }).click();
+    await p.has("Link copied");
+    ok(await p.page.evaluate(() => navigator.clipboard.readText()) === `https://${HOST}/#/join/${TOKEN}`, "the copied link still carries the invite");
+    await p.ctx.close();
+  });
+  for (const url of ["/", "/app"]) step("New device, nothing chosen yet: " + url, async () => {
+    const w = joined(), p = await open(browser, w, PARTNER, { url });
+    ok(await p.has("Lee's private diary") && !(await p.has("Warm white lights", 500)), "own home first when it has things in it", await p.text());
+    await p.ctx.close();
+    w.items = w.items.filter((i) => i.org_id !== PARTNER);
+    const q = await open(browser, w, PARTNER, { url });
+    ok(await q.has("Warm white lights"), "the shared home first when their own is empty", await q.text());
+    await q.ctx.close();
+  });
   step("Owner's plan ends", async () => {
     const w = joined(); w.paused = true;
     const p = await open(browser, w, PARTNER, { storage: { t4u_active_program: OWNER } });
@@ -208,7 +235,7 @@ const activeHome = (t) => t.page.evaluate(() => localStorage.getItem("t4u_active
   });
 
   step("Phone app", async () => {
-    const w = joined(), p = await open(browser, w, PARTNER, { url: "/app" });
+    const w = joined(), p = await open(browser, w, PARTNER, { url: "/app", storage: { t4u_active_program: OWNER } });
     ok(await p.has("Warm white lights", 10000) || await p.has("Maple Street"), "opens the shared home", await p.text());
     await p.page.getByText("Account", { exact: true }).last().click();
     ok(await p.has(/Dana shares this home with you/), "Account says whose home it is", await p.text());

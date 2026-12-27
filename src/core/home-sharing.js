@@ -47,6 +47,15 @@ export async function inviteInfo(SB, token) {
   } catch (e) { return { ok: false, error: "network" }; }
 }
 
+// With no home chosen yet on this device, open the person's own home if they already keep things in it,
+// so they don't add to someone else's by mistake. Otherwise the shared home opens. (app.html does the same.)
+export async function ownHomeInUse(SB, userId) {
+  try {
+    const { data } = await SB.from("items").select("id").eq("org_id", userId).limit(1);
+    return Array.isArray(data) && data.length > 0;
+  } catch (e) { return false; }
+}
+
 export async function allSharedHomes(SB) {
   try {
     const { data, error } = await SB.rpc("my_shared_homes");

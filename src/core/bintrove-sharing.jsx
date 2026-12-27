@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { SB } from "./supabase.js";
 import { APP_URL } from "./config.js";
 import { IS_NATIVE_APP } from "./native.js";
-import { allSharedHomes, inviteLink, inviteError } from "./home-sharing.js";
+import { allSharedHomes, dropHomeInvite, inviteLink, inviteError } from "./home-sharing.js";
 
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", INK = "#163230", LINE = "#e7e2d7", MUT = "#5d706d", RED = "#b0493e";
 const card = { background: "#fff", border: "1px solid " + LINE, borderRadius: 16, padding: 22, marginBottom: 18 };
@@ -23,7 +23,7 @@ export function ShareHomeCard({ orgId, homeName }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
-    try { const { data: d } = await SB.rpc("get_home_sharing", { p_org: orgId }); if (d) setData(d); } catch (e) { /* card stays hidden */ }
+    try { const { data: d } = await SB.rpc("get_home_sharing", { p_org: orgId }); if (Array.isArray(d?.members) && Array.isArray(d?.invites)) setData(d); } catch (e) { /* card stays hidden */ }
   }, [orgId]);
   useEffect(() => { load(); }, [load]);
   if (!data) return null;
@@ -145,28 +145,48 @@ export function openOwnHome(userId) { setActiveHome(userId); window.location.rel
 export function JoinHome({ token, info, email, onClose }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const open = useCallback((orgId) => {
+    setActiveHome(orgId);
+    try { sessionStorage.removeItem("bt_open_add_first"); } catch (e) { /* ignore */ }
+    dropHomeInvite(); window.location.reload();
+  }, []);
+  // Reopening the text message after joining: the link is used, but if it was used by this person it
+  // still opens the home. Accepting a used link never adds anyone; the database answers "already" or "used".
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    if (!info) return;
+    if (info.error !== "used") { setChecking(false); return; }
+    let live = true;
+    (async () => {
+      try {
+        const { data: r } = await SB.rpc("accept_home_invite", { p_token: token });
+        if (!live) return;
+        if (r?.ok) { open(r.org_id); return; }
+      } catch (e) { /* shown as used below */ }
+      if (live) setChecking(false);
+    })();
+    return () => { live = false; };
+  }, [info, token, open]);
   const join = async () => {
     setBusy(true); setErr("");
     try {
       const { data: r, error } = await SB.rpc("accept_home_invite", { p_token: token });
       if (error || !r?.ok) { setErr(inviteError(r?.error)); setBusy(false); return; }
-      setActiveHome(r.org_id);
-      try { sessionStorage.removeItem("bt_open_add_first"); } catch (e) { /* ignore */ }
-      onClose(); window.location.reload();
+      open(r.org_id);
     } catch (e) { setErr(inviteError()); setBusy(false); }
   };
-  const good = info?.ok;
+  const ready = info && !checking, good = ready && info.ok;
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 9000, background: "rgba(10,30,28,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div role="dialog" aria-modal="true" aria-labelledby="bt-join-title" style={{ ...card, margin: 0, maxWidth: 420, width: "100%", color: INK, boxShadow: "0 20px 60px rgba(0,0,0,.3)", maxHeight: "90vh", overflowY: "auto", boxSizing: "border-box" }}>
         <h2 id="bt-join-title" style={{ margin: "0 0 8px", fontSize: 21, color: TEAL_D, overflowWrap: "anywhere" }}>
-          {!info ? "Opening your invite…" : good ? `Join ${info.home}?` : "This invite can't be used"}
+          {!ready ? "Opening your invite…" : good ? `Join ${info.home}?` : "This invite can't be used"}
         </h2>
         {good && <p style={{ margin: "0 0 16px", fontSize: 14.5, lineHeight: 1.55, color: MUT, overflowWrap: "anywhere" }}>
           {info.owner || "Its owner"} invited you to share this home. You'll both see the same bins and items, and either of you can add, edit or delete them. Your own home stays separate and private.
-          <br /><br />You're signed in as <b style={{ color: INK }}>{email}</b>.
+          <br /><br />You're signed in as <b style={{ color: INK }}>{email}</b>. {info.owner || "The owner"} will see your name and email address.
         </p>}
-        {info && !good && <p style={{ margin: "0 0 16px", fontSize: 14.5, lineHeight: 1.55, color: MUT }}>{inviteError(info.error)}</p>}
+        {ready && !good && <p style={{ margin: "0 0 16px", fontSize: 14.5, lineHeight: 1.55, color: MUT }}>{inviteError(info.error)}</p>}
         {err && <p role="alert" style={{ margin: "0 0 14px", fontSize: 14, color: RED }}>{err}</p>}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {good && <button style={{ ...solid, opacity: busy ? .6 : 1 }} disabled={busy} onClick={join}>{busy ? "Joining…" : "Join this home"}</button>}

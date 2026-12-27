@@ -2627,7 +2627,13 @@ function App() {
         .select("org_id,role,vertical,orgs(id,name)")
         .eq("user_id",user.id);
       const{data:ownedOrgs}=await SB.from("orgs").select("id,name").eq("owner_id",user.id);
-      const pick = pickActiveProgram(ownedOrgs, memberRows, lsGet("t4u_active_program"), user.id);
+      let savedId = lsGet("t4u_active_program");
+      // BinTrove: nothing chosen yet on this device, so open their own home if it has things in it.
+      if(IS_BINTROVE && !savedId && sharedHomes.length){
+        const{data:own}=await SB.from("items").select("id").eq("org_id",user.id).limit(1);
+        if(own && own.length) savedId = user.id;
+      }
+      const pick = pickActiveProgram(ownedOrgs, memberRows, savedId, user.id);
       setPrograms(pick.list.map(e=>({id:e.org_id, name:IS_BINTROVE ? ((e.orgs&&e.orgs.name)||"My Home")+(e._own?"":" (shared with you)") : (e.orgs&&e.orgs.name)||"Program"})));
       const targetOrgId = pick.targetOrgId;
       const memberRole  = pick.memberRole;
