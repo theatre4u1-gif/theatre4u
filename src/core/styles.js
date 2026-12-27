@@ -58,6 +58,7 @@ body{font-family:'Raleway',sans-serif;-webkit-font-smoothing:antialiased}
 
 /* Hero */
 .hero-wrap{position:relative;overflow:hidden;border-radius:var(--rl)}
+@media(max-width:700px){.bt-hero-small{height:112px!important}.bt-hero-small .hero-body{padding:16px 20px}.bt-hero-small .hero-title{font-size:28px!important;margin-bottom:0}.bt-hero-small .hero-eyebrow,.bt-hero-small .hero-sub{display:none}}
 .hero-wrap img{width:100%;height:100%;object-fit:cover;display:block;transition:transform 9s ease}
 .hero-wrap:hover img{transform:scale(1.04)}
 .hero-fade{position:absolute;inset:0;background:linear-gradient(135deg,rgba(18,6,0,.88) 0%,rgba(18,6,0,.5) 55%,rgba(18,6,0,.08) 100%)}
