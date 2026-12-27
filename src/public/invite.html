@@ -262,6 +262,9 @@ const DEPT_LABELS = {
   booster: { icon: '🤝', label: 'Booster' },
 };
 
+// Program names and invite emails are typed by other people — escape them before innerHTML.
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+
 function show(id) {
   ['loading','main','deptpick','success','invite-error'].forEach(s => {
     document.getElementById(s).style.display = s === id ? '' : 'none';
@@ -304,7 +307,7 @@ async function acceptInvite() {
 function showSuccess(orgName, role) {
   const roleLabel = ROLE_LABELS[role] || role || 'Team Member';
   document.getElementById('success-msg').innerHTML =
-    `You've joined <strong>${orgName}</strong> as <strong>${roleLabel}</strong>.<br>Open ${BRAND_PLAIN} to see the full inventory.`;
+    `You've joined <strong>${esc(orgName)}</strong> as <strong>${esc(roleLabel)}</strong>.<br>Open ${BRAND_PLAIN} to see the full inventory.`;
   show('success');
 }
 
@@ -459,8 +462,8 @@ async function handleSignup() {
         <div style="font-size:48px;margin-bottom:16px">📧</div>
         <h2 style="font-family:Georgia,serif;font-size:22px;color:var(--gold);margin-bottom:8px">Check your email</h2>
         <p style="color:var(--t2);font-size:14px;line-height:1.7;margin-bottom:16px">
-          We sent a confirmation link to <strong style="color:var(--t1)">${email}</strong>.<br>
-          Click it to activate your account and you'll be connected to ${inviteData?.org_name || 'the program'} automatically.
+          We sent a confirmation link to <strong style="color:var(--t1)">${esc(email)}</strong>.<br>
+          Click it to activate your account and you'll be connected to ${esc(inviteData?.org_name || 'the program')} automatically.
         </p>
         <a href="${BRAND_URL}" style="color:var(--gold);font-size:14px">Go to ${BRAND_PLAIN} →</a>
       </div>`;
@@ -535,11 +538,8 @@ async function init() {
   }
 
   if (token) {
-    // Look up directly from org_invites — the get_invite_by_token RPC only covers district invites
-    const { data, error } = await SB.from('org_invites')
-      .select('id, role, email, token, expires_at, accepted_at, org_id, orgs(id, name, verticals_enabled)')
-      .eq('token', token)
-      .maybeSingle();
+    // get_team_invite returns only the one invite matching this token — org_invites is not publicly readable
+    const { data, error } = await SB.rpc('get_team_invite', { p_token: token }).maybeSingle();
 
     if (error || !data) {
       show('invite-error');
@@ -557,25 +557,22 @@ async function init() {
 
     inviteData = {
       role:      data.role,
-      org_name:  data.orgs?.name,
+      org_name:  data.org_name,
       org_id:    data.org_id,
       email:     data.email,
-      verticals: data.orgs?.verticals_enabled || [],
+      verticals: data.verticals || [],
     };
 
   } else if (joinCode) {
-    const { data } = await SB.from('org_invites')
-      .select('role, org_id, email, orgs(id, name, verticals_enabled)')
-      .ilike('join_code', joinCode.trim())
-      .maybeSingle();
+    const { data } = await SB.rpc('get_team_invite', { p_code: joinCode.trim() }).maybeSingle();
 
     if (data) {
       inviteData = {
         role:      data.role,
-        org_name:  data.orgs?.name,
+        org_name:  data.org_name,
         org_id:    data.org_id,
         email:     data.email,
-        verticals: data.orgs?.verticals_enabled || [],
+        verticals: data.verticals || [],
       };
     }
   } else {
@@ -608,11 +605,11 @@ async function init() {
           <div style="font-size:40px;margin-bottom:12px">⚠️</div>
           <h2 style="font-family:Georgia,serif;font-size:20px;color:var(--gold);margin-bottom:8px">Signed in as someone else</h2>
           <p style="color:var(--t2);font-size:14px;line-height:1.7;margin-bottom:18px">
-            This invite is for <strong style="color:var(--t1)">${inviteEmail}</strong>, but you're signed in as
-            <strong style="color:var(--t1)">${myEmail}</strong>.<br>
-            To join as ${inviteEmail}, sign out and sign in (or create an account) with that email.
+            This invite is for <strong style="color:var(--t1)">${esc(inviteEmail)}</strong>, but you're signed in as
+            <strong style="color:var(--t1)">${esc(myEmail)}</strong>.<br>
+            To join as ${esc(inviteEmail)}, sign out and sign in (or create an account) with that email.
           </p>
-          <button id="switch-btn" style="width:100%;padding:12px;border:none;border-radius:8px;background:var(--gold);color:#1a0f00;font-weight:700;font-size:15px;cursor:pointer;margin-bottom:10px">Sign out &amp; use ${inviteEmail}</button>
+          <button id="switch-btn" style="width:100%;padding:12px;border:none;border-radius:8px;background:var(--gold);color:#1a0f00;font-weight:700;font-size:15px;cursor:pointer;margin-bottom:10px">Sign out &amp; use ${esc(inviteEmail)}</button>
           <button id="continue-btn" style="width:100%;padding:12px;border:1px solid var(--t3);border-radius:8px;background:transparent;color:var(--t2);font-size:14px;cursor:pointer">Add this to my current account instead</button>
         </div>`;
       show('main');
