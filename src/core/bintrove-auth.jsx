@@ -28,7 +28,7 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
   const [household, setHousehold] = useState("");      // optional household label
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(false);             // false, "confirm" (new account) or "reset" (forgot password)
   const [legal, setLegal] = useState(null);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -95,7 +95,7 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
             }).catch(() => {}); // fire and forget — never block signup
           } catch (e) {}
           if (data.session) { if (typeof onAuth === "function") onAuth(data.user); }
-          else { setDone(true); }
+          else { setDone("confirm"); }
         }
       } else {
         const { data, error } = await SB.auth.signInWithPassword({ email: em, password: pass });
@@ -133,8 +133,9 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
   const resetPass = async () => {
     if (!email) { setErr("Enter your email above first."); return; }
     try {
-      await SB.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: window.location.origin });
-      setErr(""); setDone(true);
+      const { error } = await SB.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: window.location.origin });
+      if (error) throw error;
+      setErr(""); setDone("reset");
     } catch (e) { setErr("Could not send the reset email. Try again."); }
   };
 
@@ -147,7 +148,9 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
       <div style={wrap}><div style={{ ...card, textAlign: "center" }}>
         <img src="/logo-bintrove.png" alt={APP_NAME} style={{ height: 56, marginBottom: 14 }} />
         <h2 style={{ margin: "0 0 8px", color: TEAL }}>Check your email</h2>
-        <p style={{ color: "#5d706d", fontSize: 15 }}>We sent a confirmation link to <b>{email}</b>. Click it to finish setting up your BinTrove account.</p>
+        <p style={{ color: "#5d706d", fontSize: 15 }}>{done === "reset"
+          ? <>If <b>{email}</b> has a BinTrove account, a link to set a new password is on its way. Check your spam folder if you don't see it.</>
+          : <>We sent a confirmation link to <b>{email}</b>. Click it to finish setting up your BinTrove account.</>}</p>
         <button onClick={() => { setDone(false); setMode("login"); }} style={{ marginTop: 14, background: "none", border: "none", color: TEAL, fontWeight: 700, cursor: "pointer" }}>Back to sign in</button>
       </div></div>
     </>
