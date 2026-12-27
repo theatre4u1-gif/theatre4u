@@ -1403,6 +1403,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                           onEdit={async(item)=>{ const pl=sanitizeItemRow({...item}); delete pl.id; delete pl.org_id; delete pl.added; const{data,error}=await SB.from("items").update(pl).eq("id",item.id).select().single(); if(error){alert("Could not update item: "+error.message);console.error(error);}else if(data) setSchoolItems(p=>p.map(x=>x.id===item.id?data:x)); }}
                           onDelete={async(id)=>{ await SB.from("items").delete().eq("id",id); setSchoolItems(p=>p.filter(x=>x.id!==id)); }}
                           onImported={(data)=>setSchoolItems(data)}
+                          onItemsPatched={(ids,put)=>{ const hit=new Set(ids); setSchoolItems(p=>p.map(x=>hit.has(x.id)?{...x,...put}:x)); }}
                           userId={activeSchool.id} plan={plan} org={activeSchool}
                           schoolName={activeSchool.name}
                           headerNote={<div style={{padding:"8px 12px",background:"rgba(66,165,245,.1)",border:"1px solid rgba(66,165,245,.2)",borderRadius:7,marginBottom:12,fontSize:12,color:"#42a5f5"}}>🏫 Editing inventory for <strong>{activeSchool.name}</strong></div>}

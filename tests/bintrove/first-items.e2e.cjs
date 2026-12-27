@@ -21,14 +21,14 @@ const found = (name, i = 0) => ({ name, category: "holiday", condition: "Good", 
 const THREE = { used: 1, limit: 10, suggestions: ["Red Tree Skirt", "Star Topper", "Glass Ornaments"].map(found) };
 let pass = 0, failed = 0;
 
-async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, closeFails = false }) {
+async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, sorts, closeFails = false }) {
   const host = HOSTS[brand], home = brand === "bintrove", REF = home ? HOME : SCHOOLS;
   const vertical = home ? "home" : "theatre";
   const ORG = { id: ME, name: "Test", owner_id: ME, vertical, verticals_enabled: [vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z",
     ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }), ...org };
   const db = { items: Array.isArray(items) ? items.map((x, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, location_id: null, category: "other", condition: "Good", qty: 1, avail: "In Stock", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z", ...x })) : Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
     bins: home && !noBins ? [{ id: BIN, name: binName, code: null, location_type: "named", vertical: "home", org_id: ME }] : [] };
-  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [] };
+  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [], sorts: [], invoices: [] };
   const phone = size !== COMPUTER;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   if (!url.startsWith("/reset") && signedIn) await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify(session)]);
@@ -53,6 +53,8 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     if (p === "/functions/v1/scan-item") { const r = scan(); return r ? json(r[1], r[0]) : route.abort(); }
     if (p === "/functions/v1/close-home") { const b = req.postDataJSON(); log.closes.push([u.hostname.split(".")[0], b]); if (closeFails) return json({ error: "billing", message: "We couldn't cancel your plan, so your account is still open." }, 502);
       Object.assign(ORG, b.action === "reopen" ? { account_status: "active" } : { account_status: "closed", closed_by: "owner", deletion_scheduled_at: "2027-01-25T20:00:00Z" }); return json({ ok: true, removal_date: "2027-01-25T20:00:00Z" }); }
+    if (p === "/functions/v1/sort-items") { const b = req.postDataJSON(); log.sorts.push([u.hostname.split(".")[0], b]); const r = sorts && sorts(b.ids, db); return r ? json(r[1], r[0]) : route.abort(); }
+    if (p === "/functions/v1/list-invoices") { log.invoices.push(u.hostname.split(".")[0]); return json({ invoices: [{ id: "in_1", number: "BT-1", amount_cents: 3900, currency: "usd", paid: true, status: "paid", created: 1796083200, description: "BinTrove Home", invoice_pdf: "https://pay.stripe.com/x.pdf" }] }); }
     if (p.startsWith("/functions/")) return json({});
     if (p.startsWith("/rest/v1/rpc/")) return json(null);
     if (p === "/rest/v1/ai_scan_log" && method === "POST") { log.scans.push(req.postDataJSON()); return json(null, 201); }
@@ -68,7 +70,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       const ids = (u.searchParams.get("id") || "").match(/^in\.\((.*)\)$/)?.[1].split(",");
       if ((method === "DELETE" || method === "PATCH") && ids) { // several at once: removeFails is how many of them work
         log[method === "DELETE" ? "deletes" : "patches"].push(u.search);
-        const hit = db[table].filter((x) => ids.includes(x.id) && x.org_id === (u.searchParams.get("org_id") || "").replace("eq.", "")).slice(0, removeFails);
+        const hit = db[table].filter((x) => ids.includes(x.id) && x.org_id === (u.searchParams.get("org_id") || "").replace("eq.", "")).filter((x) => u.searchParams.getAll("category").every((f) => f === "is.null" ? x.category === null : f.startsWith("in.(") && f.slice(4, -1).split(",").map((c) => c.replace(/"/g, "")).includes(x.category))).slice(0, removeFails);
         if (method === "DELETE") db[table] = db[table].filter((x) => !hit.includes(x)); else hit.forEach((x) => Object.assign(x, req.postDataJSON()));
         return json(hit.map((x) => ({ id: x.id })));
       }
@@ -173,6 +175,51 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       await t.page.getByRole("button", { name: "Delete 2" }).last().click(); await t.page.waitForTimeout(700); ok(t.db.items.map((i) => i.name.slice(-1)).join("") === "13567", "and deletes just those", t.db.items.map((i) => i.name));
     });
   }
+  const pick = async (t, ...ns) => { await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click(); for (const n of ns) await t.page.getByText("Old thing " + n, { exact: true }).first().click(); await t.page.getByRole("button", { name: /Auto-categorize/ }).click(); };
+  const some = (list) => list.map((category, i) => ({ name: "Old thing " + (i + 1), category }));
+  const sortsTo = (to, meanwhile) => (ids, db) => { const r = [200, { categories: Object.fromEntries(ids.map((id) => [id, db.items.find((i) => i.id === id).name === "Old thing 4" ? "other" : to])) }]; meanwhile?.(db); return r; };
+  for (const [brand, to, chosen] of [["bintrove", "tools", "keepsakes"], ["theatre4u", "props", "costumes"], ["artstracker", "props", "costumes"]]) {
+    run(brand + " · auto-categorize", { brand, size: COMPUTER, items: some(["other", null, chosen, "other", "other"]), sorts: sortsTo(to) }, async (t, ok) => {
+      await pick(t, 1, 2, 3, 4); ok(await t.onScreen("2 items sorted into categories. 1 stayed as it was. 1 already had a category, so it was left alone."), "says what really changed", await t.text());
+      const ref = brand === "bintrove" ? HOME : SCHOOLS;
+      ok(t.log.sorts.length === 1 && t.log.sorts[0][0] === ref && t.log.sorts[0][1].ids.length === 3 && !JSON.stringify(t.log.sorts).includes("Old thing"), "asks the site's own project, by id, leaving out the chosen one", t.log.sorts.map((x) => [x[0], x[1].ids]));
+      ok(t.db.items.map((i) => i.category).join() === [to, to, chosen, "other", "other"].join(), "saves just those, and never changes a chosen category", t.db.items.map((i) => i.category));
+      ok(t.log.patches.length === 2 && t.log.patches.every((x) => /org_id=eq/.test(x) && /category=(is\.null|in\.)/.test(x)), "the save checks again", t.log.patches);
+      if (brand === "bintrove") ok(!t.log.schools.some((x) => /functions/.test(x) && !/track-visit/.test(x)), "no items go to the schools project (it only counts page visits)", t.log.schools);
+    });
+    run(brand + " · auto-categorize while someone picks a category", { brand, size: COMPUTER, items: some(["other", "other"]), sorts: sortsTo(to, (db) => { db.items[0].category = chosen; }) }, async (t, ok) => {
+      await pick(t, 1, 2); ok(await t.onScreen("1 item sorted into categories. 1 stayed as it was."), "says so", await t.text());
+      ok(t.db.items.map((i) => i.category).join() === [chosen, to].join(), "their choice wins", t.db.items.map((i) => i.category));
+    });
+    run(brand + " · auto-categorize when everything has one", { brand, size: COMPUTER, items: some([chosen, chosen]) }, async (t, ok) => {
+      await pick(t, 1, 2); ok(await t.onScreen("Nothing to sort. 2 already had a category, so they were left alone."), "says so", await t.text()); ok(!t.log.sorts.length && !t.log.patches.length, "asks and saves nothing");
+    });
+  }
+  for (const brand of ["theatre4u", "artstracker"]) run(brand + " · auto-categorize across all departments", { brand, size: COMPUTER, org: { verticals_enabled: ["theatre", "music"] }, items: [{ name: "Old thing 1", category: "other" }, { name: "Old thing 2", category: "other", vertical: "music" }, { name: "Old thing 3", category: "brass", vertical: "music" }],
+    sorts: (ids, db) => [200, { categories: Object.fromEntries(ids.map((id) => [id, db.items.find((i) => i.id === id).vertical === "music" ? "percussion" : "props"])) }] }, async (t, ok) => {
+    await t.inventory(); await t.page.locator('select[title="Filter by department"]').selectOption("all"); await t.page.getByText("Old thing 2", { exact: true }).first().waitFor();
+    await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click(); for (const n of [1, 2, 3]) await t.page.getByText("Old thing " + n, { exact: true }).first().click(); await t.page.getByRole("button", { name: /Auto-categorize/ }).click();
+    ok(await t.onScreen("2 items sorted into categories. 1 already had a category, so it was left alone."), "says so", await t.text());
+    ok(t.log.sorts.length === 2 && t.log.sorts.every(([, b]) => b.ids.length === 1 && b.categories.some((c) => c.id === (b.vertical === "music" ? "percussion" : "props")) && !b.categories.some((c) => c.id === (b.vertical === "music" ? "props" : "percussion"))), "asks once per department, with that department's categories", t.log.sorts.map(([, b]) => [b.vertical, b.categories.map((c) => c.id)]));
+    ok(t.db.items.map((i) => i.category).join() === "props,percussion,brass", "each lands in its own department's category", t.db.items.map((i) => i.category));
+  });
+  run("theatre4u · auto-categorize with one hidden by a search", { brand: "theatre4u", size: COMPUTER, items: some(["other", "other"]), sorts: sortsTo("props") }, async (t, ok) => {
+    await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click(); for (const n of [1, 2]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();
+    await t.page.locator('input[placeholder*="earch"]').first().fill("thing 1"); await t.page.waitForTimeout(700); await t.page.getByRole("button", { name: /Auto-categorize/ }).click();
+    ok(await t.onScreen("1 item sorted into categories. 1 you picked isn’t in this list, so it was skipped."), "says one was skipped", await t.text()); ok(t.db.items.map((i) => i.category).join() === "props,other", "and leaves it alone", t.db.items.map((i) => i.category));
+  });
+  run("theatre4u · auto-categorize where Other was renamed", { brand: "theatre4u", size: COMPUTER, org: { category_labels: { "theatre:other": "Puppets" } }, items: some(["other", null, ""]), sorts: sortsTo("props") }, async (t, ok) => {
+    await pick(t, 1, 2, 3); ok(await t.onScreen("2 items sorted into categories. 1 already had a category, so it was left alone."), "says so", await t.text()); ok(t.db.items.map((i) => i.category).join() === "other,props,props", "what was put there stays", t.db.items.map((i) => i.category));
+  });
+  run("BinTrove · auto-categorize when it can't", { items: 2, sorts: () => [502, { error: "ai", message: "Couldn't sort those right now. Please try again." }] }, async (t, ok) => {
+    await pick(t, 1, 2); await t.page.waitForTimeout(700); ok(t.log.dialogs.join() === "Couldn't sort those right now. Please try again.", "says so", t.log.dialogs);
+    ok(t.db.items.every((i) => i.category === "other"), "changes nothing"); ok(await t.page.getByTestId("bt-delete-selected").count() === 1, "keeps the selection");
+  });
+  run("BinTrove · auto-categorize with no connection", { items: 2 }, async (t, ok) => { await pick(t, 1); await t.page.waitForTimeout(700); ok(/Couldn't sort/.test(t.log.dialogs.join()), "says so", t.log.dialogs); });
+  run("BinTrove · invoices on the Account page", { size: COMPUTER, org: { home_plan: "home" } }, async (t, ok) => {
+    await t.page.getByRole("button", { name: "Account" }).first().click().catch(() => t.page.getByText("Account", { exact: true }).first().click()); await t.page.getByText("BinTrove Home", { exact: false }).first().waitFor();
+    ok(await t.page.getByText("$39.00").count() === 1, "lists a payment"); ok(t.log.invoices.length > 0 && t.log.invoices.every((h) => h === HOME), "from BinTrove's own project", t.log.invoices);
+  });
   run("BinTrove · delete several when only some go", { items: 5, removeFails: 1 }, async (t, ok) => {
     await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click();
     for (const n of [1, 2, 3]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();

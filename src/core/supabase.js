@@ -22,9 +22,9 @@ export function activateDemoStore(store) {
   if (store && SB_ACTIVE !== store) SB_ACTIVE = store;
 }
 
-// Edge function caller helper
+// Edge function caller helper. Uses the same project as the database, so a BinTrove sign-in never goes to the schools project.
 export const callEdgeFn = async (name, body, token) => {
-  const res = await fetch(`https://ldmmphwivnnboyhlxipl.supabase.co/functions/v1/${name}`, {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
