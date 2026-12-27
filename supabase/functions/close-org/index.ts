@@ -6,8 +6,6 @@ const SERVICE_KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const STRIPE_KEY   = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
 const RESEND_KEY   = Deno.env.get("RESEND_API_KEY") ?? "";
 
-const ADMIN_EMAILS = ["rzick@hbuhsd.edu", "hello@theatre4u.org"];
-
 const CORS = {
   "Access-Control-Allow-Origin":  "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -74,8 +72,8 @@ Deno.serve(async (req: Request) => {
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return err("Invalid JSON"); }
 
-  const { org_id, reason, action = "close", is_admin_action = false } = body as {
-    org_id?: string; reason?: string; action?: string; is_admin_action?: boolean;
+  const { org_id, reason, action = "close" } = body as {
+    org_id?: string; reason?: string; action?: string;
   };
   if (!org_id) return err("org_id required");
 
@@ -88,12 +86,17 @@ Deno.serve(async (req: Request) => {
   const B = brandFor(org);
 
   // Permission check
-  const { data: callerOrg } = await sb.from("orgs").select("email").eq("id", user.id).single();
-  const callerEmail = (callerOrg?.email ?? "").toLowerCase();
-  const isAdmin = ADMIN_EMAILS.includes(callerEmail);
-  const isOwner = user.id === org_id;
+  // Admin = the platform_admins list. Owner = owner_id. Never a contact email, which any owner can edit.
+  const { data: adminRow, error: adminErr } = await sb.from("platform_admins").select("id").eq("id", user.id).maybeSingle();
+  if (adminErr) {
+    console.error("Admin check:", adminErr.message);
+    return err("Could not check permission", 500);
+  }
+  const isAdmin = !!adminRow;
+  const isOwner = (org.owner_id ?? org.id) === user.id;
+  const byAdmin = isAdmin && !isOwner;
 
-  console.log(`close-org v4: action=${action} caller=${callerEmail} isAdmin=${isAdmin} isOwner=${isOwner} org=${org_id}`);
+  console.log(`close-org v8: action=${action} isAdmin=${isAdmin} isOwner=${isOwner} org=${org_id}`);
 
   if (!isOwner && !isAdmin) return err("Forbidden", 403);
   if ((action === "hard_delete" || action === "restore") && !isAdmin) return err("Admin only", 403);
@@ -161,7 +164,7 @@ Deno.serve(async (req: Request) => {
     deleted_at:            new Date().toISOString(),
     deletion_scheduled_at: hardDeleteAt,
     cancellation_reason:   reason || null,
-    closed_by:             is_admin_action ? "admin" : "owner",
+    closed_by:             byAdmin ? "admin" : "owner",
     plan:                  "free",
     subscription_status:   "canceled",
     stripe_subscription_id: null,
@@ -181,7 +184,7 @@ Deno.serve(async (req: Request) => {
       `Your ${B.name} account has been closed, ${org.name || "your program"}`,
       `<p>Hi,</p>
        <p>Your ${B.name} account for <strong>${org.name || "your program"}</strong> has been closed${
-         is_admin_action ? " by an administrator" : " as requested"
+         byAdmin ? " by an administrator" : " as requested"
        }.</p>
        <p>Your data will be permanently deleted on <strong>${deleteDateStr}</strong>.
        To restore your account before then, email
@@ -194,7 +197,7 @@ Deno.serve(async (req: Request) => {
 
   // Real-time internal alert so cancellations are seen immediately (owner self-closes only;
   // admin closes are our own action). Includes the reason so we can learn from churn.
-  if (!is_admin_action) {
+  if (!byAdmin) {
     const esc = (s: unknown) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
     const { count: itemCount } = await sb.from("items").select("id", { count: "exact", head: true }).eq("org_id", org_id);
     const signup = org.created_at ? new Date(org.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "unknown";
