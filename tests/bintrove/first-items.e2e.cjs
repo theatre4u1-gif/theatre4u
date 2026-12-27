@@ -163,6 +163,16 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       ok(await t.page.getByText("Old thing 4", { exact: true }).count() === 0, "gone from the list");
     });
   }
+  for (const [word, says] of [["thing 4", "Old thing 2, Old thing 4. 1 item isn’t in the list you’re looking at."], ["thing 6", "Old thing 2, Old thing 4. None of these are in the list you’re looking at."], ["", "Old thing 2, Old thing 4. This can’t be undone."]]) {
+    run(`BinTrove · delete several, then search "${word}"`, { items: 7 }, async (t, ok) => {
+      await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click();
+      for (const n of [2, 4]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();
+      if (word) { await t.page.locator('input[placeholder*="earch"]').first().fill(word); await t.page.waitForTimeout(700); }
+      await t.page.getByTestId("bt-delete-selected").click(); const asks = await t.page.getByTestId("bt-confirm-many").innerText(); await t.shot("hidden-" + (word.slice(-1) || "none"));
+      ok(asks.includes(says) && asks.includes("This can’t be undone"), "names every item it will delete", asks);
+      await t.page.getByRole("button", { name: "Delete 2" }).last().click(); await t.page.waitForTimeout(700); ok(t.db.items.map((i) => i.name.slice(-1)).join("") === "13567", "and deletes just those", t.db.items.map((i) => i.name));
+    });
+  }
   run("BinTrove · delete several when only some go", { items: 5, removeFails: 1 }, async (t, ok) => {
     await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click();
     for (const n of [1, 2, 3]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();

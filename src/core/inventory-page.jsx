@@ -1105,7 +1105,11 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       {confirmMany&&<Modal title={"Delete "+itemsWord(confirmMany.length)+"?"} onClose={()=>!busy&&setConfirmMany(null)}>
         <div data-testid="bt-confirm-many" style={{padding:"4px 2px 2px"}}>
           <p style={{fontSize:15,color:"var(--ink)",margin:"0 0 20px",lineHeight:1.5,overflowWrap:"anywhere"}}>
-            {(()=>{ const names=rows.filter(r=>confirmMany.includes(r.id)).map(r=>r.name); return names.slice(0,5).join(", ")+(confirmMany.length>5?" and "+(confirmMany.length-5)+" more":""); })()}. This can’t be undone.
+            {(()=>{ // picks stay picked when a search or filter hides them, so name everything, hidden ones first
+              const shown=new Set(rows.map(r=>r.id)), name=id=>(items.find(i=>i.id===id)||rows.find(r=>r.id===id))?.name||"an item with no name";
+              const hidden=confirmMany.filter(id=>!shown.has(id)), list=[...hidden,...confirmMany.filter(id=>shown.has(id))].map(name);
+              return list.slice(0,5).join(", ")+(list.length>5?" and "+(list.length-5)+" more":"")+". "+(hidden.length?(hidden.length===list.length?(list.length===1?"It isn’t":"None of these are"):itemsWord(hidden.length)+(hidden.length===1?" isn’t":" aren’t"))+" in the list you’re looking at. ":"");
+            })()}This can’t be undone.
           </p>
           <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
             <button className="btn btn-o" disabled={busy} onClick={()=>setConfirmMany(null)}>Cancel</button>
