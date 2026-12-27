@@ -143,9 +143,9 @@ async function plans(p) {
     await page.getByRole('button', { name: /^(👤\s*)?Account$/ }).first().click(); await page.getByText('Need more room?').waitFor();
     const l = await links(page), t = await body(page), yearly = l.filter(x => !x.includes('8x2bJ0eF39lp61B92PgA80m'));
     check(yearly.length === (name === 'Paying home' ? 2 : 3) && yearly.every(x => (codeOf(x) === 'BINNEW20') === on), `BinTrove ${name}: yearly links ${on ? 'carry' : 'do not carry'} the code`, l);
-    // The Move pass is off the shelf (backends/bintrove/MOVE-PASS.md). When it returns: free homes only, never with a sale code.
+    // Move pass: free homes only (a subscriber would pay for nothing), never with a sale code.
     const move = l.filter(x => x.includes('8x2bJ0eF39lp61B92PgA80m'));
-    check(move.length === (process.env.MOVE_ON && name !== 'Paying home' ? 1 : 0) && /Moving soon/.test(t) === !!move.length && move.every(x => !codeOf(x)), `BinTrove ${name}: Move pass ${move.length ? 'offered' : 'not offered'}`, move);
+    check(move.length === (name === 'Paying home' ? 0 : 1) && /Moving soon/.test(t) === !!move.length && move.every(x => !codeOf(x)), `BinTrove ${name}: Move pass ${move.length ? 'offered' : 'not offered'}`, move);
     check(['$19.20', '$47.20', '$71.20'].every(x => t.includes(x)) === on, `BinTrove ${name}: sale prices ${on ? 'shown' : 'hidden'}`);
     if (on) { await page.getByText('New Year: 20% off your first year.').scrollIntoViewIfNeeded(); await shot(page, 'bt-plans'); }
     check(!errors.length, `BinTrove ${name}: no page errors`, errors); await ctx.close();

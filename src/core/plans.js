@@ -36,12 +36,10 @@ export const BINTROVE_LINKS = {
   home:      "https://buy.stripe.com/cNi28q8gF9lp3TtgvhgA80k", // $59/yr
   home_plus: "https://buy.stripe.com/aFa14m0OdeFJ0Hhdj5gA80l", // $89/yr
   // ── BinTrove Move — $29 one-time, 30-day unlimited pass ──
-  // OFF THE SHELF since Dec 27 2026: the live database refused home_plan='move', so a buyer
-  // would have been charged and got nothing. Empty string = the Account page hides the offer.
-  // Put the link back only after backends/bintrove/staged-sql/20261227_move_pass.sql has run and
-  // the BinTrove stripe-webhook is redeployed (see backends/bintrove/MOVE-PASS.md):
-  //   https://buy.stripe.com/8x2bJ0eF39lp61B92PgA80m  ($29 one-time · price_1UQfaIBRkceXoRsJATOZsmgK · metadata type=bintrove_move)
-  move:      "",
+  // The link must carry metadata type=bintrove_move; the BinTrove stripe-webhook grants the pass
+  // off that, not the price ID. Shown to free homes only. Empty string = the Account page hides it.
+  // Database rule, expiry job and release steps: backends/bintrove/MOVE-PASS.md
+  move:      "https://buy.stripe.com/8x2bJ0eF39lp61B92PgA80m", // $29 one-time · price_1UQfaIBRkceXoRsJATOZsmgK · metadata type=bintrove_move
 };
 // ── BinTrove AI Scan allotments ─────────────────────────────────────────────
 // Photo → AI suggests a catalog entry, user confirms. Metered per plan; the
