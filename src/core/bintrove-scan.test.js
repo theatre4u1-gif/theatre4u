@@ -24,6 +24,6 @@ describe("BinTrove help page", () => {
   const help = readFileSync(new URL("../public/help-bintrove.html", import.meta.url), "utf8");
   it("doesn't promise that anyone can see inside a scanned bin", () => {
     expect(help).not.toMatch(/anyone can scan/i);
-    expect(help).toMatch(/only opens for your account/i);
+    expect(help).toMatch(/only opens for you and the people you share your home with/i);
   });
 });

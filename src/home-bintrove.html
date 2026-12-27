@@ -9,6 +9,12 @@
       (function(){var h=location.hash||"";if(h.indexOf("type=recovery")>-1&&location.pathname.indexOf("reset-password")===-1){location.replace("/reset-password.html"+h);}})();
     </script>
 
+    <!-- Household invite links (/#/join/<secret>): keep the secret on this device and take it out of the address
+         before any analytics loads. src/core/home-sharing.js reads it back. -->
+    <script>
+      (function(){var m=/^#\/join\/([0-9a-f]{64})$/i.exec(location.hash||"");if(!m)return;try{localStorage.setItem("bt_home_invite",JSON.stringify({token:m[1],at:Date.now()}));}catch(e){return;}history.replaceState(null,"",location.pathname+location.search);})();
+    </script>
+
     <!-- Google Drive photo import helper (defines window.t4uPickFromDrive; SDKs load lazily on first use) -->
     <script src="/drive-import.js" defer></script>
 

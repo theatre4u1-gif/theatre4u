@@ -22,7 +22,7 @@ import { ExternalLoans } from "./external-loans.jsx";
 import { RentalsPage } from "./rentals.jsx";
 import { UpgradePrompt } from "./billing.jsx";
 
-export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null}){
+export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null, onOtherHome=null}){
     const[upgradeReason,setUpgradeReason]=useState(null);
   // Well-timed free→paid nudge: shows once a free user has added enough items to have felt
   // the value (the activation milestone), but before the hard cap. Dismissible per session so
@@ -86,7 +86,9 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     (async()=>{
       try {
         const {data,error} = await SB.from("storage_locations")
-          .select("name,code,description").eq("id", deepLinkLocationId).single();
+          .select(IS_BINTROVE?"name,code,description,org_id":"name,code,description").eq("id", deepLinkLocationId).single();
+        // The bin is in another home this person can open (their own, or one shared with them).
+        if (IS_BINTROVE && data?.org_id && data.org_id!==userId && onOtherHome) { onOtherHome(data.org_id, {kind:"bin",id:deepLinkLocationId}); return; }
         if (data) setLocFilterName(data);
         if (IS_BINTROVE && data) {
           // The scan asks for everything in this bin, so filters left on from last time come off.
@@ -167,7 +169,8 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       closeDetails();
       (async()=>{
         const {data,error}=await SB.from("items").select("*").eq("id",deepLinkItemId).maybeSingle();
-        if(data){ setActive(data); setModal("d"); setScanMsg(""); }
+        if(data && data.org_id && data.org_id!==userId && onOtherHome) onOtherHome(data.org_id,{kind:"item",id:deepLinkItemId});
+        else if(data){ setActive(data); setModal("d"); setScanMsg(""); }
         else setScanMsg(error?"Couldn't open that item. Check your connection and scan it again.":notYoursMessage("item"));
       })();
     }
@@ -548,7 +551,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     {/* Activation-milestone upgrade nudge — fires once a free user crosses 10 items (they've
         clearly activated) but before the near/at-limit banners take over. Dismissible for the
         session. This is the main free→paid prompt for BinTrove, which has no /25 banner. */}
-    {plan==="free" && items.length>=10 && !nearLimit && !atLimit && !nudgeDismissed && (
+    {plan==="free" && !(IS_BINTROVE&&org?._isMember) && items.length>=10 && !nearLimit && !atLimit && !nudgeDismissed && (
       <div style={{background:IS_BINTROVE?"rgba(15,110,107,.09)":"rgba(212,168,67,.1)",border:"1px solid "+(IS_BINTROVE?"rgba(15,110,107,.28)":"rgba(212,168,67,.25)"),borderRadius:10,padding:"12px 14px",marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>
         <span style={{fontSize:13.5,color:IS_BINTROVE?"#0F6E6B":"var(--gold)",fontWeight:600,lineHeight:1.45}}>
           {IS_BINTROVE
@@ -945,7 +948,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         )}
         {!loadingRows&&rows.length>0&&view!=="locations"&&<div style={{textAlign:"center",fontSize:12,color:"var(--faint)",marginTop:10}}>Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</div>}
       </div>
-      {view==="locations"&&<LocationsPanel
+      {view==="locations"&&<LocationsPanel canPublish={!org?._isMember}
         userId={userId}
         items={items}
         vertical={vVertical}
@@ -1065,7 +1068,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + (session?.access_token || "") },
-        body: JSON.stringify({ url, mode: "batch", vertical, categories: cats.map(c => ({ id: c.id, label: c.label })), conditions: CONDS }),
+        body: JSON.stringify({ url, mode: "batch", vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: cats.map(c => ({ id: c.id, label: c.label })), conditions: CONDS }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.error) { setErr(d.message || "The scan didn't work — try a clearer photo or add items manually."); setStep("photo"); return; }
