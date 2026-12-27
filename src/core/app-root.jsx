@@ -874,15 +874,20 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         return;
       }
 
-      if (!org?.id) {
-        if (needsProfile) return; // they finish setup first; the invite runs again once the program exists
+      // Link a program this person owns: the open one, or else their own when the app opened
+      // another program where they are only a team member.
+      const ownedPrograms = memberships.filter(m => m._own).map(m => m.orgs);
+      const program = (org?.id && !org._isMember) ? org
+        : (ownedPrograms.find(o => o.id === user.id) || ownedPrograms[0]);
+      if (!program) {
+        if (needsProfile) return; // keep the invite; it runs on the next page load after they finish setup
         clearInvite();
         alert("This invite links a program to a district, and your account doesn't own a program. Ask your district administrator for help.");
         return;
       }
 
       // Check if this org is already in a different district
-      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", org.id).single();
+      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", program.id).single();
       if (currentOrg?.district_id && currentOrg.district_id !== invite.district_id) {
         const districtName = invite.district_name || "this district";
         const confirmed = window.confirm(
@@ -894,16 +899,16 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // Link org to district + mark invite accepted
-      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: org.id });
+      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: program.id });
       if (joinErr) { alert("Couldn't join the district — please try again."); return; }
       if (!joined?.success) { clearInvite(); alert(joined?.error || "Couldn't join the district. Ask your district administrator for help."); return; }
       clearInvite();
       // Reload org data to pick up new district_id
-      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", org.id).single();
-      if (updatedOrg) setOrg(updatedOrg);
-      alert(`✓ You've joined ${invite.district_name || "the district"}! Your account and inventory are now linked. Welcome to ${APP_NAME}.`);
+      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", program.id).single();
+      if (updatedOrg && program.id === org?.id) setOrg(updatedOrg);
+      alert(`✓ You've joined ${invite.district_name || "the district"}! ${currentOrg?.name || "Your program"} and its inventory are now linked. Welcome to ${APP_NAME}.`);
     })();
-  // org and needsProfile are read once the program has loaded; re-running on them would accept twice.
+  // org, memberships and needsProfile are read once the program has loaded; re-running on them would accept twice.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, pendingInvite, inviteReady]);
 
