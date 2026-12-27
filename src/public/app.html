@@ -1241,7 +1241,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       if(mode==="batch"){
         const list = (d.suggestions||[]).filter(s=>s&&s.name);
         if(!list.length){ setScanErr("Couldn't make out separate items — try a closer photo, or fill in the details below."); return "details"; }
-        setBatchItems(list.map(s=>({ keep:true, name:s.name||"", category:s.category||CATS[0].id, condition:s.condition||"Good", qty:s.quantity||1, est_value:(s.est_value==null?"":s.est_value) })));
+        setBatchItems(list.map((s,i)=>({ key:i, keep:true, name:s.name||"", category:s.category||CATS[0].id, condition:s.condition||"Good", qty:s.quantity||1, est_value:(s.est_value==null?"":s.est_value) })));
         setScanInfo({used:d.used,limit:d.limit,partial:!!d.partial});
         return "review";
       }
@@ -1289,13 +1289,13 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
       if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; }
       const {data, error} = await SB.from("items").insert(row).select().single();
-      if(data){ last=data; savedRows.add(r); }
+      if(data){ last=data; savedRows.add(r.key); }
       if(error && IS_BINTROVE){ failed=true; alert(capMessage(error.message) || "Some things weren't saved. They're still on the list, so you can try again."); break; }
     }
     if(IS_BINTROVE) rememberBin(userId, curBin ? curBin.id : "");
     setAddingBatch(false);
     if(last) onAdded(last);
-    if(failed){ setBatchItems(p=>p.filter(r=>!savedRows.has(r))); return; } // saved ones leave the list, so a retry can't add them twice
+    if(failed){ setBatchItems(p=>p.filter(r=>!savedRows.has(r.key))); return; } // saved ones leave the list, so a retry can't add them twice
     onClose();
   };
   const handleMorePhoto = async e => {
@@ -2601,6 +2601,7 @@ function App() {
   const openAdd = bin => { setAddBin(bin && bin.id ? bin : null); setAddOpen(true); };
   const [online, setOnline]     = useState(navigator.onLine);
   const [toast, showT]          = useToast();
+  const [closedHome, setClosedHome] = useState(null); // BinTrove: this person closed their account
   const [programs, setPrograms] = useState([]);   // [{id,name}] — every school/program this user can work in
   const [activeVertical, setActiveVertical] = useState(null);
 
@@ -2640,7 +2641,9 @@ function App() {
       const{data:memberRows}=IS_BINTROVE ? {data:sharedHomes} : await SB.from("org_members")
         .select("org_id,role,vertical,orgs(id,name)")
         .eq("user_id",user.id);
-      const{data:ownedOrgs}=await SB.from("orgs").select("id,name").eq("owner_id",user.id);
+      const{data:ownedOrgs}=await SB.from("orgs").select(IS_BINTROVE?"id,name,account_status,deletion_scheduled_at":"id,name").eq("owner_id",user.id);
+      const closed = IS_BINTROVE && (ownedOrgs||[]).find(o=>o.id===user.id && o.account_status && o.account_status!=="active");
+      if(closed){ setClosedHome(closed); setLoading(false); return; }
       let savedId = lsGet("t4u_active_program");
       // BinTrove: nothing chosen yet on this device, so open their own home if it has things in it.
       if(IS_BINTROVE && !savedId && sharedHomes.length){
@@ -2715,6 +2718,14 @@ function App() {
   );
 
   if(!user) return h(AuthScreen,{onAuth:setUser});
+  // BinTrove account its owner closed (same as src/core/bintrove-close.jsx, which can also reopen it).
+  if(closedHome) return h("div",{"data-testid":"bt-closed-home",style:{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100vh",gap:14,padding:24,textAlign:"center",color:"var(--text)"}},
+    h("h1",{style:{fontSize:22,margin:0}},"Your account is closed"),
+    h("p",{style:{margin:0,lineHeight:1.5,maxWidth:340}},closedHome.account_status==="closed"&&closedHome.deletion_scheduled_at
+      ? "Everything will be permanently removed on "+new Date(closedHome.deletion_scheduled_at).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"})+". To keep it, sign in at bintrove.com before then and tap Reopen my account."
+      : "Email hello@bintrove.com if you need help."),
+    h("a",{href:"https://bintrove.com",className:"btn btn-gold",style:{textDecoration:"none"}},"Go to bintrove.com"),
+    h("button",{className:"btn btn-ghost",onClick:async()=>{ try{ await SB.auth.signOut(); }catch(e){} window.location.reload(); }},"Sign out"));
 
   if(loading) return h("div",{style:{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",height:"100vh",gap:16}},
     h("div",{style:{fontSize:52}},APP_ICON),

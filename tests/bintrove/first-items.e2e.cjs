@@ -21,14 +21,14 @@ const found = (name, i = 0) => ({ name, category: "holiday", condition: "Good", 
 const THREE = { used: 1, limit: 10, suggestions: ["Red Tree Skirt", "Star Topper", "Glass Ornaments"].map(found) };
 let pass = 0, failed = 0;
 
-async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null }) {
+async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, closeFails = false }) {
   const host = HOSTS[brand], home = brand === "bintrove", REF = home ? HOME : SCHOOLS;
   const vertical = home ? "home" : "theatre";
   const ORG = { id: ME, name: "Test", owner_id: ME, vertical, verticals_enabled: [vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z",
-    ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }) };
-  const db = { items: Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
+    ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }), ...org };
+  const db = { items: Array.isArray(items) ? items.map((x, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, location_id: null, category: "other", condition: "Good", qty: 1, avail: "In Stock", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z", ...x })) : Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
     bins: home && !noBins ? [{ id: BIN, name: binName, code: null, location_type: "named", vertical: "home", org_id: ME }] : [] };
-  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [] };
+  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [] };
   const phone = size !== COMPUTER;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   if (!url.startsWith("/reset") && signedIn) await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify(session)]);
@@ -36,7 +36,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
   await ctx.route("**/*", async (route) => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, method = req.method();
     if (u.hostname === host) {
-      const fp = path.join(DIST, p === "/" ? (home ? "/home-bintrove.html" : brand === "artstracker" ? "/home-artstracker.html" : "/index.html") : decodeURIComponent(p));
+      const fp = path.join(DIST, p === "/holiday" ? "/home-bintrove-holiday.html" : p === "/" ? (home ? "/home-bintrove.html" : brand === "artstracker" ? "/home-artstracker.html" : "/index.html") : decodeURIComponent(p));
       return fs.existsSync(fp) ? route.fulfill({ contentType: TYPES[path.extname(fp)] || "application/octet-stream", body: fs.readFileSync(fp) }) : route.fulfill({ status: 404, body: "" });
     }
     if (u.hostname === "esm.sh") return route.fulfill({ contentType: "application/javascript", headers: { "access-control-allow-origin": "*" }, body: p === "/__bundle.js" ? BUNDLE : 'export * from "https://esm.sh/__bundle.js"; export { default } from "https://esm.sh/__bundle.js";' });
@@ -51,6 +51,8 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     if (p.startsWith("/auth/")) { log.auth.push(method + " " + p); return json(p === "/auth/v1/token" ? session : user); }
     if (p.startsWith("/storage/")) return method === "POST" ? (uploadFails ? json({ message: "no" }, 400) : json({ Key: "x", path: "x" })) : route.fulfill({ contentType: "image/jpeg", headers: cors, body: fs.readFileSync(PHOTO) });
     if (p === "/functions/v1/scan-item") { const r = scan(); return r ? json(r[1], r[0]) : route.abort(); }
+    if (p === "/functions/v1/close-home") { const b = req.postDataJSON(); log.closes.push([u.hostname.split(".")[0], b]); if (closeFails) return json({ error: "billing", message: "We couldn't cancel your plan, so your account is still open." }, 502);
+      Object.assign(ORG, b.action === "reopen" ? { account_status: "active" } : { account_status: "closed", closed_by: "owner", deletion_scheduled_at: "2027-01-25T20:00:00Z" }); return json({ ok: true, removal_date: "2027-01-25T20:00:00Z" }); }
     if (p.startsWith("/functions/")) return json({});
     if (p.startsWith("/rest/v1/rpc/")) return json(null);
     if (p === "/rest/v1/ai_scan_log" && method === "POST") { log.scans.push(req.postDataJSON()); return json(null, 201); }
@@ -63,8 +65,15 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
         const row = { id: `ddddddd${db[table].length}-0000-4000-8000-000000000001`, ...[].concat(req.postDataJSON())[0], added: new Date().toISOString() };
         db[table].unshift(row); return json(single ? row : [row], 201);
       }
+      const ids = (u.searchParams.get("id") || "").match(/^in\.\((.*)\)$/)?.[1].split(",");
+      if ((method === "DELETE" || method === "PATCH") && ids) { // several at once: removeFails is how many of them work
+        log[method === "DELETE" ? "deletes" : "patches"].push(u.search);
+        const hit = db[table].filter((x) => ids.includes(x.id) && x.org_id === (u.searchParams.get("org_id") || "").replace("eq.", "")).slice(0, removeFails);
+        if (method === "DELETE") db[table] = db[table].filter((x) => !hit.includes(x)); else hit.forEach((x) => Object.assign(x, req.postDataJSON()));
+        return json(hit.map((x) => ({ id: x.id })));
+      }
       const q = (k) => (u.searchParams.get(k) || "").replace("eq.", "");
-      let rows = db[table].filter((x) => (!q("id") || x.id === q("id")) && (!q("location_id") || x.location_id === q("location_id")) && (!q("category") || x.category === q("category")));
+      let rows = db[table].filter((x) => (q("location_id") !== "is.null" || !x.location_id) && (!q("id") || x.id === q("id")) && (!q("location_id") || q("location_id") === "is.null" || x.location_id === q("location_id")) && (!q("category") || x.category === q("category")));
       const word = (u.searchParams.get("search_text") || "").replace("ilike.", "").replace(/[*%]/g, "");
       if (word) rows = rows.filter((x) => (x.name || "").toLowerCase().includes(word));
       return single ? (rows[0] ? json(rows[0]) : json({ code: "PGRST116", message: "none" }, 406)) : json(rows, 200, { "content-range": `0-${Math.max(0, rows.length - 1)}/${rows.length}` });
@@ -111,7 +120,9 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     }
   };
   const choose = (t) => t.page.locator("input[type=file]:not([capture])").last();
-  const scanThree = async (t) => { await t.openScan(); await t.page.locator("input[type=file][capture]").last().setInputFiles(PHOTO); await t.page.getByText(/Found 3 items/).waitFor(); };
+  const scanThree = async (t) => {
+    if (t.db.items.length) { await t.page.getByRole("button", { name: /^Add/ }).last().click(); await t.page.locator(".addmenu-item").filter({ hasText: /scan/i }).first().click(); } else await t.openScan();
+    await t.page.locator("input[type=file][capture]").last().setInputFiles(PHOTO); await t.page.getByText(/Found 3 items/).waitFor(); };
   const saveAll = async (t) => { const b = t.page.getByRole("button", { name: /^Add 3/ }); t.phone ? await b.tap() : await b.click(); };
   const handAdd = async (t, name, button) => { await t.page.getByPlaceholder("e.g. Holiday lights").fill(name); await t.page.locator(".modal button").filter({ hasText: button }).last().click(); };
 
@@ -130,6 +141,99 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       ok(await t.onScreen("Red Tree Skirt"), "a search result is on screen"); await t.page.waitForTimeout(500); await t.shot("search-" + size[0]);
       ok(!(await t.onScreen("Star Topper")), "and only what matches");
     });
+  for (const [label, size] of [["phone", PHONE], ["computer", COMPUTER]]) {
+    run(`BinTrove · undo a scan · ${label}`, { size, items: 2 }, async (t, ok) => {
+      await t.inventory(); await scanThree(t); await t.page.getByTestId("bt-batch-bin").selectOption(BIN); await saveAll(t); await t.page.getByTestId("bt-undo").waitFor(); await t.page.waitForTimeout(500); await t.shot("undo-" + size[0]);
+      await t.page.getByTestId("bt-undo").click(); ok(await t.onScreen("Undone. 3 items removed."), "says what was undone", await t.text());
+      ok(t.db.items.length === 2 && t.db.items.every((i) => /^Old thing/.test(i.name)), "only the three just saved are gone", t.db.items.map((i) => i.name));
+      ok(t.log.deletes.length === 1 && /org_id=eq\./.test(t.log.deletes[0]), "one delete, by id, in this home", t.log.deletes);
+      ok(await t.page.getByTestId("bt-undo").count() === 0, "can't be pressed twice"); ok(!(await t.page.getByText("Red Tree Skirt").count()), "and gone from the list");
+    });
+    run(`BinTrove · delete several · ${label}`, { size, items: 7 }, async (t, ok) => {
+      await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click();
+      ok(await t.page.getByTestId("bt-delete-selected").count() === 0, "no Delete until something is picked");
+      for (const n of [2, 4, 5]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();
+      await t.page.waitForTimeout(300); await t.shot("select-" + size[0]);
+      await t.page.getByTestId("bt-delete-selected").click(); await t.page.getByTestId("bt-confirm-many").waitFor(); await t.page.waitForTimeout(300); await t.shot("confirm-" + size[0]);
+      ok(/Old thing 2, Old thing 4, Old thing 5\. This can’t be undone/.test(await t.page.getByTestId("bt-confirm-many").innerText()), "names what will go", await t.page.getByTestId("bt-confirm-many").innerText());
+      await t.page.getByRole("button", { name: "Cancel" }).last().click(); ok(t.db.items.length === 7, "Cancel deletes nothing");
+      await t.page.getByTestId("bt-delete-selected").click(); await t.page.getByRole("button", { name: "Delete 3" }).last().click();
+      ok(await t.onScreen("3 items deleted."), "says so", await t.text());
+      ok(t.db.items.map((i) => i.name.slice(-1)).join("") === "1367", "exactly those three", t.db.items.map((i) => i.name));
+      ok(await t.page.getByText("Old thing 4", { exact: true }).count() === 0, "gone from the list");
+    });
+  }
+  run("BinTrove · delete several when only some go", { items: 5, removeFails: 1 }, async (t, ok) => {
+    await t.inventory(); await t.page.getByRole("button", { name: /Bulk Edit|Select/ }).first().click();
+    for (const n of [1, 2, 3]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();
+    await t.page.getByTestId("bt-delete-selected").click(); await t.page.getByRole("button", { name: "Delete 3" }).last().click(); await t.page.waitForTimeout(800);
+    ok(t.log.dialogs.some((d) => /2 couldn't be deleted/.test(d)), "says two are still there", t.log.dialogs); ok(await t.onScreen("1 item deleted."), "and that one went");
+  });
+  run("BinTrove · undo that doesn't work", { removeFails: 0 }, async (t, ok) => {
+    await t.inventory(); await scanThree(t); await t.page.getByTestId("bt-batch-bin").selectOption(BIN); await saveAll(t); await t.page.getByTestId("bt-undo").click(); await t.page.waitForTimeout(800);
+    ok(t.log.dialogs.some((d) => /Couldn't undo/.test(d)), "says so", t.log.dialogs); ok(await t.page.getByTestId("bt-undo").isVisible(), "and it can be tried again");
+  });
+  run("BinTrove · saved without a bin, then put in one", {}, async (t, ok) => {
+    await t.inventory(); await scanThree(t); await saveAll(t); await t.page.getByTestId("bt-saved-bin").waitFor(); await t.page.waitForTimeout(400); await t.shot("saved-nobin");
+    ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits the phone");
+    await t.page.getByTestId("bt-saved-bin").selectOption(BIN);
+    ok(await t.onScreen("Saved 3 items in Christmas tree."), "says where they are now", await t.text());
+    ok(t.db.items.every((i) => i.location_id === BIN && i.location === "Christmas tree"), "filed by the bin's id and name", t.db.items);
+    ok(await t.page.getByTestId("bt-undo").isVisible(), "Undo is still there");
+  });
+  run("BinTrove · older things that aren't in a bin", { items: [...Array(6)].map((_, i) => ({ name: "Old thing " + (i + 1), location_id: i < 2 ? BIN : null, location: i < 2 ? "Christmas tree" : "" })) }, async (t, ok) => {
+    await t.inventory(); const link = t.page.getByTestId("bt-unfiled"); ok(await link.innerText() === "4 not in a bin. Fix", "says how many", await link.innerText()); await link.click(); await t.page.waitForTimeout(500);
+    ok(await t.page.getByText("Old thing 1", { exact: true }).count() === 0 && await t.page.getByText("Old thing 6", { exact: true }).count() > 0, "shows only those"); await t.shot("unfiled");
+    for (const n of [3, 4]) await t.page.getByText("Old thing " + n, { exact: true }).first().click();
+    await t.page.getByTestId("bt-bulk-bin").selectOption(BIN); await t.page.getByRole("button", { name: /^Apply/ }).click();
+    ok(await t.onScreen("2 items now in Christmas tree."), "says it worked", await t.text()); ok(t.db.items.filter((i) => i.location_id === BIN).length === 4, "two more are in the bin");
+    ok(await link.innerText() === "Show everything", "stays on the rest"); await link.click(); ok(await t.onScreen("Old thing 1"), "and back to everything");
+  });
+  run("BinTrove · home page buttons and photo count", { size: COMPUTER, items: [{ name: "A", img: "https://mdwuholylehviwezmadf.supabase.co/storage/v1/x.jpg" }, { name: "B", images: ["https://mdwuholylehviwezmadf.supabase.co/storage/v1/y.jpg"] }, { name: "C" }, { name: "D" }, { name: "E" }, { name: "F" }] }, async (t, ok) => {
+    await t.page.getByText("Add a bin").first().waitFor(); const body = (await t.page.locator("body").innerText()).replace(/\s+/g, " ");
+    ok(/2 ?With photos|With photos ?2/i.test(body), "counts photos", body.match(/.{20}With photos.{20}/i)); await t.shot("home");
+    await t.page.getByRole("button", { name: /Add a bin/ }).first().click(); await t.page.getByPlaceholder(/e\.g\. G1/).waitFor(); await t.page.waitForTimeout(300); await t.shot("add-bin");
+    ok(await t.page.getByText("Add a bin").last().isVisible(), "Add a bin opens the bin form"); const form = await t.page.locator("body").innerText(); ok(!/Storage Location|Named location|SC1/.test(form), "in home words");
+  });
+  for (const [ad, words, search] of [["tape_measure", "Do we own a tape measure?", "Junk drawer"], ["coffee_maker", "Snap every box", "Kitchen box 1"], ["christmas_realistic", "Take one photo", "Tree bin"], ["constructor", "Take one photo", "Tree bin"]])
+    run("BinTrove · holiday page from the ad " + ad, { signedIn: false, url: "/holiday?utm_source=facebook&utm_campaign=newyear2027&utm_content=" + ad }, async (t, ok) => {
+      await t.page.locator("h1").first().waitFor(); const body = await t.page.locator("body").innerText();
+      ok(body.includes(words) && body.includes(search), "says what the ad said", body.slice(0, 200)); ok(await t.page.locator("#bt-signup, input[type=email]").count() > 0, "with the same sign-up form");
+      if (/tape|coffee/.test(ad)) ok(!/December|Christmas|decoration|tree skirt/i.test(body), "and nothing about Christmas", body.match(/.{30}(December|Christmas|decoration|tree skirt).{30}/i)); await t.shot("ad-" + ad);
+    });
+  const toClose = async (t) => {
+    await t.page.waitForFunction(() => { const b = [...document.querySelectorAll(".sidebar *")].find((e) => /^\W*Account$/.test(e.textContent.trim())); if (b) b.click(); return !!b; });
+    await t.page.getByRole("button", { name: "Close my account" }).click(); await t.page.getByTestId("bt-close-panel").scrollIntoViewIfNeeded();
+  };
+  for (const home_plan of ["free", "home"])
+    run("BinTrove · close my account, then reopen · " + home_plan, { items: 2, org: { home_plan, account_status: "active" } }, async (t, ok) => {
+      await toClose(t); await t.page.waitForTimeout(300); const go = t.page.getByTestId("bt-close-panel").getByRole("button", { name: "Close my account" });
+      ok(/yearly plan is canceled/.test(await t.page.getByTestId("bt-close-panel").innerText()) === (home_plan === "home"), "says what happens to a paid plan, only if there is one"); await t.shot("close-" + home_plan);
+      ok(await go.isDisabled(), "can't be pressed by accident"); await t.page.getByLabel("Type CLOSE to confirm").fill("clos"); ok(await go.isDisabled(), "nor with half the word");
+      await t.page.getByLabel("Type CLOSE to confirm").fill("close"); await go.click(); await t.page.getByTestId("bt-closed-now").waitFor();
+      ok(/January 25, 2027/.test(await t.page.getByTestId("bt-closed-now").innerText()), "says the day everything goes"); ok(t.log.closes[0][0] === HOME && t.log.closes[0][1].confirm === "CLOSE" && !("org_id" in t.log.closes[0][1]), "asks BinTrove's own project", t.log.closes);
+      await t.page.reload(); await t.page.getByTestId("bt-closed-home").waitFor(); await t.shot("closed-home"); ok(await t.page.getByText("Old thing 1").count() === 0, "a closed account shows only that it's closed");
+      await t.page.getByRole("button", { name: "Reopen my account" }).click(); await t.page.getByTestId("bt-closed-home").waitFor({ state: "detached" }); await t.inventory(); ok(await t.onScreen("Old thing 2") || await t.page.getByText("Old thing 2").count() > 0, "reopening brings everything back");
+    });
+  run("BinTrove · close my account when it can't", { org: { home_plan: "home" }, closeFails: true }, async (t, ok) => {
+    await toClose(t); await t.page.getByLabel("Type CLOSE to confirm").fill("CLOSE"); await t.page.getByTestId("bt-close-panel").getByRole("button", { name: "Close my account" }).click();
+    ok(await t.onScreen("your account is still open"), "says it's still open"); ok(await t.page.getByTestId("bt-closed-now").count() === 0, "never says it's closed");
+  });
+  run("BinTrove · phone page (app.html) · a closed account", { url: "/app.html", items: 2, org: { account_status: "closed", closed_by: "owner", deletion_scheduled_at: "2027-01-25T20:00:00Z" } }, async (t, ok) => {
+    await t.page.getByTestId("bt-closed-home").waitFor(); await t.shot("closed-app"); ok(/January 25, 2027/.test(await t.text()), "says so, with the day"); ok(await t.page.getByText("Old thing 1").count() === 0, "and shows nothing else");
+  });
+  run("BinTrove · an account being removed", { org: { account_status: "removing", closed_by: "owner" } }, async (t, ok) => {
+    await t.page.getByTestId("bt-closed-home").waitFor(); ok(await t.page.getByRole("button", { name: "Reopen my account" }).count() === 0, "can't be reopened");
+  });
+  run("BinTrove · the plan's limit partway through a scan", { items: 1, roomFor: 2 }, async (t, ok) => {
+    await t.inventory(); await scanThree(t); await saveAll(t); await t.page.getByRole("button", { name: /^Add 2 items/ }).waitFor();
+    ok(t.log.dialogs.some((d) => /limit/.test(d)), "says the plan is full", t.log.dialogs); ok(t.db.items.length === 2, "keeps the one that fit, and the other two are still on the list");
+  });
+  run("BinTrove · trying again into another bin", { saveFails: 2 }, async (t, ok) => {
+    await t.inventory(); await scanThree(t); await t.page.getByTestId("bt-batch-bin").selectOption(BIN); await saveAll(t); await t.page.getByRole("button", { name: /^Add 2 items/ }).waitFor();
+    await t.page.getByTestId("bt-batch-bin").selectOption(""); await t.page.getByRole("button", { name: /^Add 2 items/ }).click();
+    ok(await t.onScreen("Saved 3 items in more than one place."), "doesn't claim they're all together", await t.text());
+  });
   run("BinTrove · adding by hand", { binName: "Garage shelf two, the really long name nobody shortened, left-hand side" }, async (t, ok) => {
     await t.inventory(); await t.page.getByRole("button", { name: "One at a time" }).first().click();
     await t.page.locator(".modal select").filter({ hasText: "Garage shelf two" }).first().selectOption({ index: 1 }).catch(() => {}); await t.shot("hand-form");

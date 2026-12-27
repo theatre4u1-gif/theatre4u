@@ -22,7 +22,7 @@ import { ExternalLoans } from "./external-loans.jsx";
 import { RentalsPage } from "./rentals.jsx";
 import { UpgradePrompt } from "./billing.jsx";
 
-export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null, onOtherHome=null}){
+export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null, onOtherHome=null, onRemoved=null, onItemsPatched=null, openBinSignal=0, onSignalsUsed=null}){
     const[upgradeReason,setUpgradeReason]=useState(null);
   // Well-timed free→paid nudge: shows once a free user has added enough items to have felt
   // the value (the activation milestone), but before the hard cap. Dismissible per session so
@@ -79,18 +79,18 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   // tell that a save or a search had worked. Say what was saved, and bring the result into view.
   const [savedMsg,setSavedMsg]=useState(null);  // {text}; a new object each time, so saving the same thing twice shows twice
   const savedRef=useRef(null), searchRef=useRef(null);
-  const showSaved=(count,name,bin)=>{
+  const showSaved=(count,name,bin,ids=[],mixed=false)=>{
     if(!IS_BINTROVE || !count) return;
     const what=count===1&&name?`"${name}"`:`${count} item${count!==1?"s":""}`;
-    setSavedMsg({text:bin?`Saved ${what} in ${bin}.`:`Saved ${what}. ${count===1?"It isn't":"They aren't"} in a bin yet.`});
+    setSavedMsg({text:mixed?`Saved ${what} in more than one place.`:bin?`Saved ${what} in ${bin}.`:`Saved ${what}. ${count===1?"It isn't":"They aren't"} in a bin yet.`,ids,noBin:!bin&&!mixed,what});
     // A search or filter left on would hide what was just added.
-    setSrch(""); setCatF("all"); setCondF("all"); setAvailF("all"); setTagF(new Set());
-    if(locFilter!=="all"&&bin!==locFilterName?.name){ setLocFilter("all"); setLocFilterName(null); }
+    setSrch(""); setCatF("all"); setCondF("all"); setAvailF("all"); setTagF(new Set()); setNoBinF(false);
+    if(locFilter!=="all"&&(mixed||bin!==locFilterName?.name)){ setLocFilter("all"); setLocFilterName(null); }
   };
   useEffect(()=>{
     if(!savedMsg) return;
-    const show=setTimeout(()=>savedRef.current?.scrollIntoView({behavior:"smooth",block:"start"}),50);
-    const hide=setTimeout(()=>setSavedMsg(null),12000);
+    const show=setTimeout(()=>savedRef.current?.scrollIntoView({behavior:"smooth",block:selectMode?"center":"start"}),50);
+    const hide=setTimeout(()=>setSavedMsg(null),savedMsg.ids?.length?30000:12000); // longer when there is something to undo
     return()=>{ clearTimeout(show); clearTimeout(hide); };
   },[savedMsg]);
 
@@ -162,6 +162,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   };
   const deptList=((org?.verticals_enabled)||[]).filter(Boolean);
   const[hoverImg,setHoverImg]=useState(null); // full-size photo shown on card hover
+  const[noBinF,setNoBinF]=useState(false); // BinTrove: show only what isn't in a bin
   const[tagF,setTagF]=useState(()=>new Set()); // active tag filters (item must have ALL selected)
   const toggleTag=(t)=>setTagF(prev=>{const n=new Set(prev);n.has(t)?n.delete(t):n.add(t);return n;});
   const[showF,setShowF]=useState(false);
@@ -171,20 +172,22 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const[fillBin,setFillBin]=useState(null);
   const[formKey,setFormKey]=useState(0);
   const[fillMsg,setFillMsg]=useState("");
-  const addedRef=useRef({count:0,name:"",bin:""}); // what this visit to the Add form saved, shown once it closes
+  const addedRef=useRef({count:0,name:"",bin:"",ids:[]}); // what this visit to the Add form saved, shown once it closes
   useEffect(()=>{
     if(modal==="a") return;
     setFillBin(null); setFillMsg("");
-    const {count,name,bin}=addedRef.current;
-    addedRef.current={count:0,name:"",bin:""};
-    showSaved(count,name,bin);
+    const {count,name,bin,ids,mixed}=addedRef.current;
+    addedRef.current={count:0,name:"",bin:"",ids:[]};
+    showSaved(count,name,bin,ids,mixed);
   },[modal]);
-  const noteAdded=form=>{ addedRef.current={count:addedRef.current.count+1,name:(form.name||"").trim(),bin:form.location_id?form.location:""}; };
+  const noteAdded=(form,row)=>{ const was=addedRef.current, bin=form.location_id?form.location:""; addedRef.current={count:was.count+1,name:(form.name||"").trim(),bin,mixed:!!was.mixed||(was.count>0&&was.bin!==bin),ids:[...was.ids,row?.id].filter(Boolean)}; };
   const presetBinId = IS_BINTROVE ? (fillBin || (locFilter!=="all" ? locFilter : null)) : null;
   const[tagsOpen,setTagsOpen]=useState(false); // collapse the tag filter cloud by default
   // Mobile home "Add an item" button: when the signal bumps, open the Add form.
-  useEffect(()=>{ if(openAddSignal>0 && canAdd){ setActive(null); setModal("a"); } },[openAddSignal]);
-  useEffect(()=>{ if(openScanSignal>0 && canAdd){ if(scanEnabled) setShowBatch(true); else { setActive(null); setModal("a"); } } },[openScanSignal]);
+  useEffect(()=>{ if(openAddSignal>0 && canAdd){ setActive(null); setModal("a"); onSignalsUsed?.(); } },[openAddSignal]);
+  useEffect(()=>{ if(openScanSignal>0 && canAdd){ if(scanEnabled) setShowBatch(true); else { setActive(null); setModal("a"); } onSignalsUsed?.(); } },[openScanSignal]);
+  const[addBin,setAddBin]=useState(false); // BinTrove's "Add a bin": opens the bins list with its form
+  useEffect(()=>{ if(openBinSignal>0 && canAdd){ setView("locations"); setAddBin(true); onSignalsUsed?.(); } },[openBinSignal]);
   // Scanned item QR → open that item's detail in-app (match by display_id or id).
   const [scanMsg,setScanMsg]=useState("");
   useEffect(()=>{
@@ -291,8 +294,67 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const selectAll  = () => setSelected(new Set(rows.map(i=>i.id)));
   const clearSelect = () => { setSelected(new Set()); };
 
+  // ── BinTrove: remove or file several things at once ──
+  const itemsWord = n => n + " item" + (n!==1?"s":"");
+  const inChunks = ids => Array.from({length:Math.ceil(ids.length/100)},(_,i)=>ids.slice(i*100,i*100+100)); // keeps web addresses short
+  const [homeBins,setHomeBins]=useState([]);
+  const [busy,setBusy]=useState(false);
+  const [confirmMany,setConfirmMany]=useState(null); // ids waiting for "Delete"
+  const askingBin=IS_BINTROVE&&(!!savedMsg?.noBin||selectMode);
+  useEffect(()=>{
+    if(!askingBin||!userId) return;
+    let live=true;
+    SB.from("storage_locations").select("id,name,code").eq("org_id",userId).order("name").then(({data})=>{ if(live) setHomeBins(data||[]); });
+    return ()=>{ live=false; };
+  },[askingBin,userId]);
+  // Returns the ids the database says it removed, so the page never claims more than happened.
+  const removeItems = async (ids) => {
+    setBusy(true);
+    const gone=[];
+    for(const part of inChunks(ids)){
+      const {data,error}=await SB.from("items").delete().in("id",part).eq("org_id",userId).select("id");
+      if(error) break;
+      gone.push(...(data||[]).map(r=>r.id));
+    }
+    setBusy(false);
+    if(gone.length){ onRemoved?.(gone); setSelected(new Set()); refetch(); }
+    return gone;
+  };
+  const undoSaved = async () => {
+    const ids=savedMsg.ids, gone=await removeItems(ids);
+    if(gone.length===ids.length) setSavedMsg({text:"Undone. "+itemsWord(gone.length)+" removed."});
+    else { setSavedMsg(m=>m&&({...m,ids:ids.filter(id=>!gone.includes(id))})); alert(gone.length?"Only "+gone.length+" of "+ids.length+" were removed. Please try again.":"Couldn't undo that. Please try again."); }
+  };
+  const deleteSelected = async () => {
+    const ids=confirmMany, gone=await removeItems(ids);
+    setConfirmMany(null);
+    if(gone.length) setSavedMsg({text:itemsWord(gone.length)+" deleted."});
+    if(gone.length===ids.length) setSelectMode(false);
+    else alert(gone.length?(ids.length-gone.length)+" couldn't be deleted. Please try again.":"Nothing was deleted. Please try again.");
+  };
+  // A bin needs its id as well as its name: scanning the bin's label looks things up by id.
+  const putInBin = async (ids, binId) => {
+    const bin=homeBins.find(b=>String(b.id)===String(binId)); if(!bin||!ids.length) return false;
+    setBusy(true);
+    const put={location_id:bin.id,location:bin.name||""}, done=[];
+    for(const part of inChunks(ids)){
+      const {data,error}=await SB.from("items").update(put).in("id",part).eq("org_id",userId).select("id");
+      if(error) break;
+      done.push(...(data||[]).map(r=>r.id));
+    }
+    setBusy(false);
+    if(done.length){ onItemsPatched?.(done,put); refetch(); }
+    if(done.length<ids.length) alert(done.length?"Only "+done.length+" of "+ids.length+" were moved. Please try again.":"Couldn't move those. Please try again.");
+    return done.length===ids.length&&bin;
+  };
+
   const applyBulkEdit = async () => {
     if (!bulkField || !bulkValue || selected.size === 0) return;
+    if (IS_BINTROVE && bulkField === "location") {
+      const n = selected.size, bin = await putInBin([...selected], bulkValue);
+      if (bin) { setSelected(new Set()); setBulkField(""); setBulkValue(""); setSelectMode(false); setSavedMsg({ text: itemsWord(n) + " now in " + bin.name + "." }); }
+      return;
+    }
     setBulkSaving(true);
     setBulkMsg("");
     const ids = [...selected];
@@ -344,6 +406,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     if(mktF!=="all") q=q.eq("mkt",mktF);
     if(tagF.size) q=q.contains("tags",[...tagF]);
     if(locFilter!=="all") q=q.eq("location_id",locFilter);
+    if(noBinF) q=q.is("location_id",null);
     if(sortBy==="name") q=q.order("name",{ascending:true});
     else if(sortBy==="location") q=q.order("location",{ascending:true,nullsFirst:false}).order("item_number",{ascending:true,nullsFirst:false});
     else if(sortBy==="number") q=q.order("item_number",{ascending:true,nullsFirst:false}).order("display_id",{ascending:true});
@@ -363,7 +426,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     })();
     return ()=>{alive=false;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,sortBy,reloadKey,deptF,vVertical,multiV]);
+  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,noBinF,sortBy,reloadKey,deptF,vVertical,multiV]);
   const loadMore=async()=>{
     if(loadingMore) return; setLoadingMore(true);
     const {data,error}=await buildQuery(false).range(rows.length,rows.length+PAGE-1);
@@ -371,8 +434,10 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     setLoadingMore(false);
   };
   const hasMore=rows.length<total;
-  const anyFilter=!!qstr||catF!=="all"||condF!=="all"||availF!=="all"||mktF!=="all"||tagF.size>0||locFilter!=="all";
+  const anyFilter=!!qstr||catF!=="all"||condF!=="all"||availF!=="all"||mktF!=="all"||tagF.size>0||locFilter!=="all"||noBinF;
   const refetch=()=>setReloadKey(k=>k+1);
+  const unfiled=IS_BINTROVE?items.filter(i=>!i.location_id).length:0; // things you can't find by bin
+  useEffect(()=>{ if(noBinF&&!unfiled) setNoBinF(false); },[noBinF,unfiled]);
   const openD=item=>{setActive(item);setModal("d")};
   const openE=item=>{setActive(item);setModal("e")};
   const del=async(id)=>{ await onDelete(id); setRows(prev=>prev.filter(r=>r.id!==id)); setTotal(t=>Math.max(0,t-1)); };
@@ -384,7 +449,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status: submitsForReview?"pending":"approved"});
       if(IS_BINTROVE&&!saved) return; // save failed: the error was shown; keep the form and what was typed
       refetch();
-      noteAdded(form);
+      noteAdded(form,saved);
       if(submitsForReview){
         setPendingMsg("📨 Sent to your Program Director for approval. It will appear in the catalog once approved.");
         setTimeout(()=>setPendingMsg(""),7000);
@@ -404,7 +469,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status:"approved"});
     if(!saved) return; // save failed: the error was shown; keep the form and what was typed
     refetch();
-    noteAdded(form);
+    noteAdded(form,saved);
     setFillBin(form.location_id||null);
     setFillMsg("Added “"+(form.name||"item")+"”. Next item for this bin:");
     setFormKey(k=>k+1);
@@ -672,7 +737,9 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         {selectMode&&canEdit&&(
           <div style={{background:"linear-gradient(135deg,rgba(212,168,67,.1),rgba(212,168,67,.04))",
             border:"1px solid rgba(212,168,67,.35)",borderRadius:10,padding:"12px 16px",
-            marginBottom:14,display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+            marginBottom:14,display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",
+            // BinTrove: stays in reach while you scroll down the list picking things
+            ...(IS_BINTROVE?{position:"sticky",top:8,zIndex:30,background:"#fdf6e3",boxShadow:"0 4px 14px rgba(0,0,0,.14)"}:{})}}>
             {/* Selection controls */}
             <div style={{display:"flex",gap:6,alignItems:"center",flexShrink:0}}>
               <button onClick={selectAll}
@@ -715,7 +782,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                     background:"var(--white)",color:"var(--text)",fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>
                   <option value="">— pick a field —</option>
                   <option value="category">Category</option>
-                  <option value="location">Location</option>
+                  <option value="location">{IS_BINTROVE?"Bin":"Location"}</option>
                   <option value="condition">Condition</option>
                   <option value="avail">Availability</option>
                   {!IS_BINTROVE && <option value="mkt">Exchange Status</option>}
@@ -730,6 +797,11 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                   </select>
                 )}
                 {bulkField==="location"&&(
+                  IS_BINTROVE ? <select data-testid="bt-bulk-bin" value={bulkValue} onChange={e=>setBulkValue(e.target.value)}
+                    style={{padding:"6px 10px",borderRadius:7,border:"1px solid var(--border)",background:"var(--white)",color:"var(--text)",fontSize:13,fontFamily:"inherit",maxWidth:200}}>
+                    <option value="">{homeBins.length?"— pick a bin —":"No bins yet"}</option>
+                    {homeBins.map(b=><option key={b.id} value={b.id}>📦 {b.name}{b.code?" ("+b.code+")":""}</option>)}
+                  </select> :
                   <input value={bulkValue} onChange={e=>setBulkValue(e.target.value)}
                     placeholder="e.g. Storage Bin 4A"
                     style={{padding:"6px 10px",borderRadius:7,border:"1px solid var(--border)",
@@ -762,7 +834,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                 )}
 
                 {bulkField&&bulkValue&&(
-                  <button onClick={applyBulkEdit} disabled={bulkSaving}
+                  <button onClick={applyBulkEdit} disabled={bulkSaving||busy}
                     style={{padding:"6px 16px",borderRadius:7,border:"none",fontFamily:"inherit",
                       fontSize:13,fontWeight:700,cursor:bulkSaving?"not-allowed":"pointer",
                       background:"var(--gold)",color:"#1a0f00"}}>
@@ -772,6 +844,11 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
               </div>
             </>)}
 
+            {IS_BINTROVE&&canDelete&&selected.size>0&&(
+              <button data-testid="bt-delete-selected" onClick={()=>setConfirmMany([...selected])} disabled={busy||bulkSaving} className="btn btn-d btn-sm">
+                <span style={{width:14,height:14,display:"flex"}}>{Ic.trash}</span>Delete {selected.size}
+              </button>
+            )}
             {bulkMsg&&<div style={{fontSize:13,fontWeight:700,
               color:bulkMsg.startsWith("✅")?"#4caf50":"#e53935",
               padding:"4px 10px",borderRadius:6,
@@ -865,7 +942,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                   <span style={{width:22,height:22,borderRadius:"50%",background:"var(--gold)",color:"#1a0f00",fontSize:12,fontWeight:900,display:"flex",alignItems:"center",justifyContent:"center"}}>3</span>
                   <span style={{fontSize:14,fontWeight:800,color:"var(--text)"}}>Label &amp; find</span>
                 </div>
-                <div style={{fontSize:12.5,color:"var(--muted)",lineHeight:1.45}}>Print QR labels for your bins and racks from the <b>Labels</b> tab — scan with any phone to see what's inside. Then tag items by show as you pull them.</div>
+                <div style={{fontSize:12.5,color:"var(--muted)",lineHeight:1.45}}>Print QR labels for your bins{IS_BINTROVE?"":" and racks"} from the <b>{IS_BINTROVE?"Bin Labels":"Labels"}</b> tab — scan with any phone to see what's inside. {IS_BINTROVE?"No printer? Search finds things too.":"Then tag items by show as you pull them."}</div>
               </div>
             </div>
           </div>
@@ -892,15 +969,26 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             </div>
           </div>
         )}
-        {savedMsg&&<div ref={savedRef} role="status" data-testid="bt-saved-msg" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:10,padding:"11px 14px",marginBottom:12,fontSize:14.5,fontWeight:700,color:"#0A5450",overflowWrap:"anywhere",scrollMarginTop:10}}>
-          <span>✓ {savedMsg.text}</span>
+        {savedMsg&&<div ref={savedRef} role="status" data-testid="bt-saved-msg" style={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",gap:10,background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:10,padding:"11px 14px",marginBottom:12,fontSize:14.5,fontWeight:700,color:"#0A5450",overflowWrap:"anywhere",scrollMarginTop:10}}>
+          <span style={{flex:"1 1 180px"}}>✓ {savedMsg.text}</span>
+          {savedMsg.noBin&&savedMsg.ids?.length>0&&homeBins.length>0&&(
+            <select data-testid="bt-saved-bin" aria-label="Put in a bin" className="fs" disabled={busy} value="" style={{width:"auto",maxWidth:200}}
+              onChange={async e=>{ const bin=await putInBin(savedMsg.ids,e.target.value); if(bin) setSavedMsg(m=>m&&({...m,text:`Saved ${m.what} in ${bin.name}.`,noBin:false})); }}>
+              <option value="">Put in a bin…</option>
+              {homeBins.map(b=><option key={b.id} value={b.id}>📦 {b.name}</option>)}
+            </select>
+          )}
+          {savedMsg.ids?.length>0&&canDelete&&<button data-testid="bt-undo" className="btn btn-o btn-sm" disabled={busy} onClick={undoSaved}>Undo</button>}
           <button onClick={()=>setSavedMsg(null)} aria-label="Dismiss" style={{background:"none",border:"none",color:"inherit",cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 4px"}}>×</button>
         </div>}
-        <div style={{fontSize:13,fontWeight:700,color:"var(--faint)",marginBottom:12}}>{total.toLocaleString()} item{total!==1?"s":""}{fetchErr?" · couldn't load: "+fetchErr:""}</div>
+        <div style={{fontSize:13,fontWeight:700,color:"var(--faint)",marginBottom:12}}>{total.toLocaleString()} item{total!==1?"s":""}{fetchErr?" · couldn't load: "+fetchErr:""}
+          {unfiled>0&&view!=="locations"&&locFilter==="all"&&<button data-testid="bt-unfiled" onClick={()=>{ setNoBinF(v=>!v); setSelectMode(!noBinF&&canEdit); setSelected(new Set()); if(!noBinF){ setBulkField("location"); setBulkValue(""); } }}
+            style={{background:"none",border:"none",padding:"4px 0 4px 10px",color:"#0A5450",fontWeight:700,fontSize:13,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>{noBinF?"Show everything":unfiled+" not in a bin. Fix"}</button>}
+          {noBinF&&<div style={{fontWeight:600,marginTop:4}}>{homeBins.length?"Tap the things that go together, then pick their bin above.":"Add a bin first, then come back to put these in it."}</div>}</div>
         {view==="grid"&&(loadingRows
           ?<div className="empty"><div className="empty-ico">⏳</div><h3>Loading…</h3></div>
           :rows.length===0
-          ?<div className="empty"><div className="empty-ico">{IS_BINTROVE?"📦":vCfg.icon}</div><h3>No Items Found</h3><p>{anyFilter?"Try adjusting search or filters.":"Add your first item to build your catalog."}</p>{!anyFilter&&canAdd&&<button className="btn btn-g" onClick={()=>{setActive(null);setModal("a")}}><span style={{width:15,height:15,display:"flex"}}>{Ic.plus}</span>Add First Item</button>}</div>
+          ?<div className="empty"><div className="empty-ico">{IS_BINTROVE?"📦":vCfg.icon}</div><h3>No Items Found</h3><p>{anyFilter?"Try adjusting search or filters.":(IS_BINTROVE?"Add your first item and you'll be able to search for it.":"Add your first item to build your catalog.")}</p>{!anyFilter&&canAdd&&<button className="btn btn-g" onClick={()=>{setActive(null);setModal("a")}}><span style={{width:15,height:15,display:"flex"}}>{Ic.plus}</span>Add First Item</button>}</div>
           :<div className="inv-grid">
               {rows.map(item=>{
                 const cat=vCAT[item.category]||vCAT.other||CAT.other;
@@ -915,8 +1003,8 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                       <div className="inv-cat" style={{color:cat.color}}>{cat.icon} {cat.label}</div>
                       <div className="inv-name">{item.name}</div>
                       {item.location&&<div style={{fontSize:12,color:"var(--muted)",marginBottom:4,display:"flex",alignItems:"center",gap:3}}>📍 {item.location}</div>}
-                      <div className="inv-meta">{item.display_id&&<span className="chip" style={{fontFamily:"monospace",fontWeight:800,color:"var(--amber)",letterSpacing:.5}}>{item.display_id}</span>}<span className="chip">{item.condition}</span><span className="chip">×{item.qty}</span>{item.low_stock_threshold>0&&item.qty<=item.low_stock_threshold&&<span className="chip" style={{background:"rgba(230,74,25,.18)",color:"#ff7043",fontWeight:800}}>⚠ Low Stock</span>}{item.size!=="N/A"&&<span className="chip">{item.size}</span>}{item.custom&&Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=><span className="chip" key={k} title={k}>{k}: {String(v)}</span>)}<span className="chip">{item.avail}</span></div>
-                      <div className="inv-foot"><span className={`mkt-badge ${mktCls(item.mkt)}`}>{item.mkt}</span>{item.mkt==="For Loan"?<span style={{fontSize:12,color:"#00838f",fontWeight:700}}>{item.loan_period||2}wk loan{item.deposit>0?" · "+fmt$(item.deposit)+" dep.":""}</span>:item.mkt!=="Not Listed"&&<span className="price">{item.rent>0?fmt$(item.rent)+"/wk":""}{item.rent>0&&item.sale>0?" · ":""}{item.sale>0?fmt$(item.sale):""}</span>}</div>
+                      <div className="inv-meta">{item.display_id&&<span className="chip" style={{fontFamily:"monospace",fontWeight:800,color:"var(--amber)",letterSpacing:.5}}>{item.display_id}</span>}<span className="chip">{item.condition}</span><span className="chip">×{item.qty}</span>{item.low_stock_threshold>0&&item.qty<=item.low_stock_threshold&&<span className="chip" style={{background:"rgba(230,74,25,.18)",color:"#ff7043",fontWeight:800}}>⚠ Low Stock</span>}{item.size!=="N/A"&&(item.size||!IS_BINTROVE)&&<span className="chip">{item.size}</span>}{item.custom&&Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=><span className="chip" key={k} title={k}>{k}: {String(v)}</span>)}{!(IS_BINTROVE&&/^(In Stock|Stored)$/.test(item.avail||""))&&<span className="chip">{item.avail}</span>}</div>
+                      {!IS_BINTROVE&&<div className="inv-foot"><span className={`mkt-badge ${mktCls(item.mkt)}`}>{item.mkt}</span>{item.mkt==="For Loan"?<span style={{fontSize:12,color:"#00838f",fontWeight:700}}>{item.loan_period||2}wk loan{item.deposit>0?" · "+fmt$(item.deposit)+" dep.":""}</span>:item.mkt!=="Not Listed"&&<span className="price">{item.rent>0?fmt$(item.rent)+"/wk":""}{item.rent>0&&item.sale>0?" · ":""}{item.sale>0?fmt$(item.sale):""}</span>}</div>}
                     </div>
                   </div>
                 );
@@ -933,7 +1021,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             <table>
               <thead><tr>
                 {selectMode&&<th style={{width:36}}></th>}
-                <th style={{width:60}}>#</th><th></th><th>Item</th><th>Category</th><th>Cond.</th><th>Qty</th><th>Location</th><th>Avail.</th><th>Market</th><th></th>
+                <th style={{width:60}}>#</th><th></th><th>Item</th><th>Category</th><th>Cond.</th><th>Qty</th><th>{IS_BINTROVE?"Bin":"Location"}</th><th>Avail.</th>{!IS_BINTROVE&&<th>Market</th>}<th></th>
               </tr></thead>
               <tbody>
                 {rows.map(item=>{
@@ -962,7 +1050,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                         {item.location||"—"}
                       </td>
                       <td>{item.avail}</td>
-                      <td><span className={"mkt-badge "+mktCls(item.mkt)}>{item.mkt}</span></td>
+                      {!IS_BINTROVE&&<td><span className={"mkt-badge "+mktCls(item.mkt)}>{item.mkt}</span></td>}
                       <td><div style={{display:"flex",gap:4}}>
                         {!selectMode&&<button className="ico-btn" aria-label="Edit item" onClick={e=>{e.stopPropagation();openE(item)}}>{Ic.edit}</button>}
                         {!selectMode&&canDelete&&<button className="ico-btn" aria-label="Delete item" style={{color:"var(--red)"}} onClick={e=>{e.stopPropagation();setConfirmDel({id:item.id,name:item.name})}}>{Ic.trash}</button>}
@@ -984,7 +1072,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         )}
         {!loadingRows&&rows.length>0&&view!=="locations"&&<div style={{textAlign:"center",fontSize:12,color:"var(--faint)",marginTop:10}}>Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</div>}
       </div>
-      {view==="locations"&&<LocationsPanel canPublish={!org?._isMember}
+      {view==="locations"&&<LocationsPanel canPublish={!org?._isMember} startAdd={addBin} onAddStarted={()=>setAddBin(false)}
         userId={userId}
         items={items}
         vertical={vVertical}
@@ -1014,9 +1102,20 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
           </div>
         </div>
       </Modal>}
+      {confirmMany&&<Modal title={"Delete "+itemsWord(confirmMany.length)+"?"} onClose={()=>!busy&&setConfirmMany(null)}>
+        <div data-testid="bt-confirm-many" style={{padding:"4px 2px 2px"}}>
+          <p style={{fontSize:15,color:"var(--ink)",margin:"0 0 20px",lineHeight:1.5,overflowWrap:"anywhere"}}>
+            {(()=>{ const names=rows.filter(r=>confirmMany.includes(r.id)).map(r=>r.name); return names.slice(0,5).join(", ")+(confirmMany.length>5?" and "+(confirmMany.length-5)+" more":""); })()}. This can’t be undone.
+          </p>
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+            <button className="btn btn-o" disabled={busy} onClick={()=>setConfirmMany(null)}>Cancel</button>
+            <button className="btn btn-d" disabled={busy} onClick={deleteSelected}>{busy?"Deleting…":"Delete "+confirmMany.length}</button>
+          </div>
+        </div>
+      </Modal>}
       {showImport&&<CSVImport userId={userId} vertical={vVertical} onClose={()=>setShowImport(false)} onImport={async()=>{setShowImport(false);const{data}=await SB.from("items").select("*").eq("org_id",userId).order("added",{ascending:false}).limit(2000);if(data&&onImported)onImported(data);refetch();}}/>}
       {showBulk&&<BulkPhotoAdd userId={userId} vertical={vVertical} cats={vCATS} onClose={()=>setShowBulk(false)} onImport={(data)=>{if(onImported)onImported(data);refetch();}}/>}
-      {showBatch&&<BatchScanModal presetBinId={IS_BINTROVE?(locFilter!=="all"?locFilter:null):null} userId={userId} cats={vCATS} vertical={vVertical} conds={getVertical(vVertical).conditions} onClose={()=>setShowBatch(false)} onAdd={onAdd} onDone={(saved)=>{setShowBatch(false);refetch();if(saved)showSaved(saved.count,saved.name,saved.bin);}}/>}
+      {showBatch&&<BatchScanModal presetBinId={IS_BINTROVE?(locFilter!=="all"?locFilter:null):null} userId={userId} cats={vCATS} vertical={vVertical} conds={getVertical(vVertical).conditions} onClose={()=>setShowBatch(false)} onAdd={onAdd} onDone={(saved)=>{setShowBatch(false);refetch();if(saved)showSaved(saved.count,saved.name,saved.bin,saved.ids,saved.mixed);}}/>}
     </div>
     </>)}
   </>
@@ -1158,7 +1257,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     setRows(p => p.map(r => r.key === key ? { ...r, img: u || r.img, cropping: false } : r));
   };
 
-  const doneRef = useRef({ count: 0, name: "", bin: "" }); // saved so far, across retries
+  const doneRef = useRef({ count: 0, name: "", bin: "", ids: [] }); // saved so far, across retries
   const close = () => { if (adding) return; if (doneRef.current.count && onDone) onDone(doneRef.current); else onClose(); };
   const addKept = async () => {
     if (adding || !keptCount) return;
@@ -1173,6 +1272,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
         if (!bin) { setAdding(false); return; }
       }
       if (IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
+      if (done.count && done.bin !== (bin ? bin.name : "")) done.mixed = true; // a retry into another bin
       done.bin = bin ? bin.name : "";
       for (const r of rows) {
         if (!r.keep || !r.name.trim()) continue;
@@ -1182,9 +1282,9 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
           qty: parseInt(r.qty, 10) || 1, notes: r.notes || "", img: (r.img || img), images: (r.img || img) ? [r.img || img] : [],
           purchase_cost: (r.est_value != null ? r.est_value : ""), avail: "In Stock", mkt: "Not Listed",
           added: new Date().toISOString(), review_status: "approved",
-        });
+        }, { stay: true });
         if (IS_BINTROVE && !row) { failed = true; break; }   // plan limit or save error: already explained once
-        if (row) { done.count++; done.name = r.name.trim(); saved.add(r.key); }
+        if (row) { done.count++; done.name = r.name.trim(); if (row.id) done.ids.push(row.id); saved.add(r.key); }
       }
     } catch (e) { failed = true; }
     setAdding(false);
