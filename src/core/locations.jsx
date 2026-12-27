@@ -53,7 +53,9 @@ function RoomMap({ loc, items, userId, onUpdate, vertical="theatre" }) {
     const path = `${userId}/${loc.id}.${ext}`;
     const { error } = await SB.storage.from("room-photos").upload(path, file, { upsert: true, contentType: file.type });
     if (!error) {
-      const { data: { publicUrl } } = SB.storage.from("room-photos").getPublicUrl(path);
+      const { data } = SB.storage.from("room-photos").getPublicUrl(path);
+      // The file keeps its name when replaced, so version the URL or browsers show the cached old photo.
+      const publicUrl = `${data.publicUrl}?v=${Date.now()}`;
       await SB.from("storage_locations").update({ map_photo_url: publicUrl }).eq("id", loc.id);
       onUpdate({ ...loc, map_photo_url: publicUrl });
     }
