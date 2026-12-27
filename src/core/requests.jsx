@@ -955,9 +955,7 @@ export function Requests({ userId, orgName, orgEmail }) {
       .order("created_at", { ascending: false });
 
     // Attach org names
-    const ids = new Set();
-    (data||[]).forEach(r => { ids.add(r.owner_id); ids.add(r.requester_id); });
-    const { data: orgs } = await SB.from("orgs").select("id,name,email").in("id",[...ids]);
+    const { data: orgs } = await SB.rpc("get_request_contacts");
     const orgMap = {};
     (orgs||[]).forEach(o => orgMap[o.id] = o);
 
