@@ -785,9 +785,11 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     return ()=>{ cancelled=true; };
   },[activeSchool, org?.id]);
 
-  // Handle invite token — after login, accept the invite
+  // Handle invite token — after login, accept the invite. District invites link the loaded
+  // program, so they wait for it; team invites don't need one.
+  const inviteReady = pendingInviteType === "team" || loaded;
   useEffect(() => {
-    if (!user || !pendingInvite) return;
+    if (!user || !pendingInvite || !inviteReady) return;
     const itype = localStorage.getItem("t4u_pending_invite_type") || "district";
 
     const clearInvite = () => {
@@ -872,8 +874,15 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         return;
       }
 
+      if (!org?.id) {
+        if (needsProfile) return; // they finish setup first; the invite runs again once the program exists
+        clearInvite();
+        alert("This invite links a program to a district, and your account doesn't own a program. Ask your district administrator for help.");
+        return;
+      }
+
       // Check if this org is already in a different district
-      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", activeOrgId).single();
+      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", org.id).single();
       if (currentOrg?.district_id && currentOrg.district_id !== invite.district_id) {
         const districtName = invite.district_name || "this district";
         const confirmed = window.confirm(
@@ -885,15 +894,18 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // Link org to district + mark invite accepted
-      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: activeOrgId });
-      if (joinErr || !joined?.success) { alert(joined?.error || "Couldn't join the district — please try again."); return; }
+      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: org.id });
+      if (joinErr) { alert("Couldn't join the district — please try again."); return; }
+      if (!joined?.success) { clearInvite(); alert(joined?.error || "Couldn't join the district. Ask your district administrator for help."); return; }
       clearInvite();
       // Reload org data to pick up new district_id
-      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", activeOrgId).single();
+      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", org.id).single();
       if (updatedOrg) setOrg(updatedOrg);
       alert(`✓ You've joined ${invite.district_name || "the district"}! Your account and inventory are now linked. Welcome to ${APP_NAME}.`);
     })();
-  }, [user, pendingInvite]);
+  // org and needsProfile are read once the program has loaded; re-running on them would accept twice.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, pendingInvite, inviteReady]);
 
   // Navigate to inventory when location QR is scanned and user is logged in
   useEffect(()=>{
