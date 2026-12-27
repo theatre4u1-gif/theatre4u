@@ -45,7 +45,7 @@ function Marketplace({items,org,plan="free",activeSchool=null,allSchoolsMode=fal
     setLoadingAll(true);
     // Join items with org info in one query
     const{data,error}=await SB.from("items")
-      .select("*, orgs(name,location,state,zipcode,lat,lng,marketplace_enabled,vertical)")
+      .select("*, orgs:org_directory(name,location,state,zipcode,lat,lng,marketplace_enabled,vertical)")
       .neq("mkt","Not Listed")
       .neq("mkt","Private")
       .eq("avail","In Stock")

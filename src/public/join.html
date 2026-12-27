@@ -322,7 +322,7 @@ async function handleSignup() {
   // Handle referral
   const ref = sessionStorage.getItem('t4u_ref');
   if(ref) {
-    const { data: referrer } = await SB.from('orgs').select('id').eq('referral_code', ref).single().catch(()=>({data:null}));
+    const { data: referrer } = await SB.from('org_directory').select('id').eq('referral_code', ref).single().catch(()=>({data:null}));
     if(referrer?.id && referrer.id !== data.user.id) {
       await SB.from('orgs').update({ referred_by_org: referrer.id }).eq('id', data.user.id).catch(()=>{});
       await SB.rpc('award_referral_points', { p_new_org_id: data.user.id }).catch(()=>{});

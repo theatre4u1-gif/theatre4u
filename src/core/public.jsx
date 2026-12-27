@@ -449,8 +449,7 @@ export function PublicOrgPage({ slug }) {
       try {
         const { data: { session } } = await SB.auth.getSession();
         if (session) {
-          const { data: extra } = await SB.from("orgs")
-            .select("phone,label_prefix,director_name,director_title").eq("id", orgData.id).maybeSingle();
+          const { data: extra } = await SB.rpc("get_public_org_extra", { p_org_id: orgData.id }).maybeSingle();
           if (extra) orgData = { ...orgData, ...extra };
         }
       } catch(e) {}

@@ -252,7 +252,7 @@ function CommunityPage({userId, org, plan}) {
     // Load org names
     const ids = [...new Set((data || []).map(p => p.org_id))];
     if (ids.length > 0) {
-      const { data: orgData } = await SB.from("orgs").select("id,name,location").in("id", ids);
+      const { data: orgData } = await SB.from("org_directory").select("id,name,location").in("id", ids);
       const map = {}; (orgData || []).forEach(o => { map[o.id] = o.name; });
       setOrgs(map);
     }
