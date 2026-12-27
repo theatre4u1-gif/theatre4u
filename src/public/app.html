@@ -334,6 +334,13 @@ function resizeImg(file, maxW=800, q=0.82) {
   });
 }
 
+// BinTrove: a scan that never reaches the server leaves no trace there, so note it from here.
+// Only successful scans count toward the plan, so this never uses one up.
+function logScanFailure(orgId, reason, mode){
+  if(!IS_BINTROVE || !orgId) return;
+  try { SB.from("ai_scan_log").insert({org_id:orgId, brand:"bintrove", mode, status:"error:"+reason}).then(()=>{},()=>{}); } catch(e){ /* never blocks the person */ }
+}
+
 async function uploadPhoto(file, userId) {
   const dataUrl = await resizeImg(file, 800, 0.82);
   const res2 = await fetch(dataUrl);
@@ -1230,7 +1237,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
         body: JSON.stringify({ url, mode, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: CATS.map(c=>({id:c.id,label:c.label})), conditions: CONDS })
       });
       const d = await res.json().catch(()=>({}));
-      if(!res.ok || d.error){ setScanErr(d.message||"Couldn't scan that photo — fill in the details below."); return "details"; }
+      if(!res.ok || d.error){ if(!d.error) logScanFailure(userId,"http_"+res.status,mode); setScanErr(d.message||"Couldn't scan that photo — fill in the details below."); return "details"; }
       if(mode==="batch"){
         const list = (d.suggestions||[]).filter(s=>s&&s.name);
         if(!list.length){ setScanErr("Couldn't make out separate items — try a closer photo, or fill in the details below."); return "details"; }
@@ -1249,7 +1256,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       }));
       if(s.name) setScanInfo({confidence:s.confidence||"medium",used:d.used,limit:d.limit});
       return "details";
-    } catch(e){ setScanErr("Couldn't scan that photo — fill in the details below."); return "details"; }
+    } catch(e){ logScanFailure(userId,"no_answer",mode); setScanErr("Couldn't scan that photo — fill in the details below."); return "details"; }
   };
 
   const maxImg = maxImgFor(plan);
@@ -1259,6 +1266,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
     setUpl(true);
     const url = await uploadPhoto(file, userId);
     if(url) { setF(p=>({...p,images:[url],img:url})); setBatchImg(url); }
+    else if(SCAN_ENABLED && scanMode!=="none") logScanFailure(userId,"photo_not_uploaded",scanMode);
     setUpl(false);
     let next = "details";
     if(url && SCAN_ENABLED && scanMode!=="none"){ setScanning(true); next = await scanPhoto(url, scanMode) || "details"; setScanning(false); }
@@ -1271,7 +1279,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
   const addBatch = async () => {
     if(addingBatch || !keptBatch) return;
     setAddingBatch(true);
-    let last=null;
+    let last=null, failed=false; const savedRows=new Set();
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
       let row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
@@ -1281,12 +1289,13 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
       if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; }
       const {data, error} = await SB.from("items").insert(row).select().single();
-      if(data) last=data;
-      if(error && IS_BINTROVE && capMessage(error.message)){ alert(capMessage(error.message)); break; }
+      if(data){ last=data; savedRows.add(r); }
+      if(error && IS_BINTROVE){ failed=true; alert(capMessage(error.message) || "Some things weren't saved. They're still on the list, so you can try again."); break; }
     }
     if(IS_BINTROVE) rememberBin(userId, curBin ? curBin.id : "");
     setAddingBatch(false);
     if(last) onAdded(last);
+    if(failed){ setBatchItems(p=>p.filter(r=>!savedRows.has(r))); return; } // saved ones leave the list, so a retry can't add them twice
     onClose();
   };
   const handleMorePhoto = async e => {

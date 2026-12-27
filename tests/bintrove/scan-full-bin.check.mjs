@@ -29,6 +29,7 @@ for (const [what, mode, r, want] of [
   ["an empty list", "batch", ai('{"items":[]}'), { status: 502, log: "error:no_items_seen" }],
   ["the service says no", "batch", () => new Response("busy", { status: 529 }), { status: 502, log: "error:ai_http_529" }],
   ["the service can't be reached", "batch", () => { throw new Error("down"); }, { status: 502, log: "error:ai_unreachable" }],
+  ["a garbled reply from the service", "batch", () => new Response("<html>oops"), { status: 500, log: "error:crash" }],
   ["one item", "single", ai(JSON.stringify(item(1))), { status: 200, log: "ok" }],
 ]) {
   logged = []; reply = r;

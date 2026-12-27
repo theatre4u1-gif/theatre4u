@@ -80,6 +80,7 @@ function salvageItems(text: string): unknown[] {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  let onCrash: ((reason: string) => Promise<void>) | null = null; // set once we know whose scan this is
   try {
     if (!SERVICE_KEY) return json({ error: "server", message: "Service not configured." }, 500);
     const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
@@ -136,6 +137,7 @@ Deno.serve(async (req) => {
       console.error("scan-item failed:", mode, reason);
       await sb.from("ai_scan_log").insert({ org_id: orgId, mode, brand, status: "error:" + reason });
     };
+    onCrash = fail;
     const plan = (isHome ? (org?.home_plan || "free") : (org?.plan || "free")) as string;
     const def = limits[plan] || limits.free;
     const since = periodStart(plan, org?.plan_expires_at ?? null, limits);
@@ -233,6 +235,7 @@ Output ONLY the JSON object, no prose, no markdown fences.`;
     await sb.from("ai_scan_log").insert({ org_id: orgId, mode: "single", brand, item_count: 1, status: "ok" });
     return json({ suggestion, used: usedN + 1, limit: def.limit, plan });
   } catch (e) {
+    if (onCrash) await onCrash("crash").catch(() => {});
     return json({ error: "server", message: "Something went wrong. Please try again or add the item manually.", detail: String(e) }, 500);
   }
 });

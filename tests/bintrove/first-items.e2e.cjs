@@ -21,17 +21,18 @@ const found = (name, i = 0) => ({ name, category: "holiday", condition: "Good", 
 const THREE = { used: 1, limit: 10, suggestions: ["Red Tree Skirt", "Star Topper", "Glass Ornaments"].map(found) };
 let pass = 0, failed = 0;
 
-async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false }) {
+async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null }) {
   const host = HOSTS[brand], home = brand === "bintrove", REF = home ? HOME : SCHOOLS;
   const vertical = home ? "home" : "theatre";
   const ORG = { id: ME, name: "Test", owner_id: ME, vertical, verticals_enabled: [vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z",
     ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }) };
   const db = { items: Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
     bins: home && !noBins ? [{ id: BIN, name: binName, code: null, location_type: "named", vertical: "home", org_id: ME }] : [] };
-  const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [] };
+  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [] };
   const phone = size !== COMPUTER;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   if (!url.startsWith("/reset") && signedIn) await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify(session)]);
+  if (filter) await ctx.addInitScript(([k, v]) => { if (!sessionStorage.f) { sessionStorage.f = 1; localStorage.setItem(k, v); } }, ["t4u_catf_" + ME, filter]);
   await ctx.route("**/*", async (route) => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, method = req.method();
     if (u.hostname === host) {
@@ -58,12 +59,12 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     if (table) {
       if (method === "POST") {
         if (table === "items" && db.items.length >= roomFor) return json({ code: "P0001", message: "BINTROVE_CAP: item limit" }, 400);
-        if (table === "items" && saveFails) return json({ message: "boom" }, 500);
+        if (table === "items" && (saveFails === true || (saveFails && ++saves === saveFails))) return json({ message: "boom" }, 500);
         const row = { id: `ddddddd${db[table].length}-0000-4000-8000-000000000001`, ...[].concat(req.postDataJSON())[0], added: new Date().toISOString() };
         db[table].unshift(row); return json(single ? row : [row], 201);
       }
       const q = (k) => (u.searchParams.get(k) || "").replace("eq.", "");
-      let rows = db[table].filter((x) => (!q("id") || x.id === q("id")) && (!q("location_id") || x.location_id === q("location_id")));
+      let rows = db[table].filter((x) => (!q("id") || x.id === q("id")) && (!q("location_id") || x.location_id === q("location_id")) && (!q("category") || x.category === q("category")));
       const word = (u.searchParams.get("search_text") || "").replace("ilike.", "").replace(/[*%]/g, "");
       if (word) rows = rows.filter((x) => (x.name || "").toLowerCase().includes(word));
       return single ? (rows[0] ? json(rows[0]) : json({ code: "PGRST116", message: "none" }, 406)) : json(rows, 200, { "content-range": `0-${Math.max(0, rows.length - 1)}/${rows.length}` });
@@ -173,6 +174,26 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     ok(await t.page.getByTestId("bt-batch-partial").isVisible(), "says some things may be missing"); await t.shot("partial");
     ok(await t.page.getByTestId("bt-batch-missing").count() === 0, "just once");
   });
+  for (const url of ["/", "/app.html"])
+    run("BinTrove · saving the list stops partway · " + url, { url, saveFails: 2 }, async (t, ok) => {
+      if (url === "/") { await t.inventory(); await scanThree(t); await saveAll(t); await t.page.getByText("Saved 1. The things below").waitFor(); }
+      else { await t.page.getByText("Add New Item").first().click(); const [c] = await Promise.all([t.page.waitForEvent("filechooser"), t.page.getByRole("button", { name: "Scan several items" }).click()]); await c.setFiles(PHOTO); await t.page.getByRole("button", { name: /^Add 3/ }).click(); }
+      await t.page.getByRole("button", { name: /^Add 2 items/ }).waitFor(); await t.shot("partway" + url.replace(/\W/g, "-"));
+      ok(t.db.items.length === 1, "one was saved, and the other two are still on the list");
+      await t.page.getByRole("button", { name: /^Add 2 items/ }).click(); await t.page.waitForTimeout(1200);
+      ok(t.db.items.map((i) => i.name).sort().join() === "Glass Ornaments,Red Tree Skirt,Star Topper", "trying again saves the rest, nothing twice", t.db.items.map((i) => i.name));
+      if (url === "/") ok(await t.onScreen("Saved 3 items"), "counts all three");
+    });
+  run("BinTrove · an old filter left on", { filter: "tools" }, async (t, ok) => {
+    await t.inventory(); await scanThree(t); await saveAll(t);
+    ok(await t.onScreen("Glass Ornaments"), "doesn't hide what was just saved", await t.text());
+  });
+  for (const [name, opts, reason] of [["never answers", { scan: () => null }, "error:no_answer"], ["never gets the photo", { uploadFails: true }, "error:photo_not_uploaded"], ["is down", { scan: () => [503, "<html>"] }, "error:http_503"]])
+    run("BinTrove · phone page (app.html) · the scanner " + name, { ...opts, url: "/app.html" }, async (t, ok) => {
+      await t.page.getByText("Add New Item").first().click();
+      const [c] = await Promise.all([t.page.waitForEvent("filechooser"), t.page.getByRole("button", { name: "Scan one item" }).click()]); await c.setFiles(PHOTO); await t.page.waitForTimeout(1500);
+      ok(t.log.scans.length === 1 && t.log.scans[0].status === reason && t.log.scans[0].mode === "single", "recorded as " + reason, t.log.scans);
+    });
   run("BinTrove · no bin picked", {}, async (t, ok) => {
     await t.inventory(); await scanThree(t);
     ok(await t.page.getByTestId("bt-ask-bin").isVisible(), "asks which bin"); await t.shot("ask-bin");

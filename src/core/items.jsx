@@ -159,6 +159,13 @@ export async function uploadPhoto(file, userId) {
   } catch(e) { console.error("uploadPhoto failed:", e); return null; }
 }
 
+// BinTrove: a scan that never reaches the server leaves no trace there, so note it from here.
+// Only successful scans count toward the plan, so this never uses one up.
+export function logScanFailure(orgId, reason, mode = "single") {
+  if (!IS_BINTROVE || !orgId) return;
+  try { SB.from("ai_scan_log").insert({ org_id: orgId, brand: "bintrove", mode, status: "error:" + reason }).then(() => {}, () => {}); } catch (e) { /* never blocks the person */ }
+}
+
 export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,vertical="theatre",plan="free",suggestedTags=[],scanEnabled=true,customFields=[],presetBinId=null,onSaveNext=null}){
   const vConfig = getVertical(vertical);
   // Per-vertical example text (QA-4, 2026-07-04)
@@ -215,7 +222,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setScanErr(""); setScanInfo(null); setScanning(true);
     try{
       const url = userId ? await uploadPhoto(file, userId) : await resizeImg(file);
-      if(!url){ setScanErr("That photo couldn't be used — try another."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
+      if(!url){ logScanFailure(userId,"photo_not_uploaded"); setScanErr("That photo couldn't be used — try another."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
       if(imgsOf(f).length<maxImg) addImage(url); // the scanned photo becomes the item photo
       const { data:{ session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`,{
@@ -224,7 +231,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
         body: JSON.stringify({ url, vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: vCATS.map(c=>({id:c.id,label:c.label})), conditions: vCONDS }),
       });
       const d = await res.json().catch(()=>({}));
-      if(!res.ok || d.error){ setScanErr(d.message||"The scan didn't work — you can still add the item manually."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
+      if(!res.ok || d.error){ if(!d.error) logScanFailure(userId,"http_"+res.status); setScanErr(d.message||"The scan didn't work — you can still add the item manually."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
       const s = d.suggestion||{};
       setF(p=>({
         ...p,
@@ -237,7 +244,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       }));
       if(s.est_value!=null) setFundOpen(true); // reveal the value field we just filled
       setScanInfo({ confidence:s.confidence||"medium", used:d.used, limit:d.limit });
-    }catch(e){ setScanErr("The scan didn't work — you can still add the item manually."); }
+    }catch(e){ logScanFailure(userId,"no_answer"); setScanErr("The scan didn't work — you can still add the item manually."); }
     setScanning(false);
     if(scanRef.current)scanRef.current.value="";
   };
