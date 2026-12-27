@@ -1167,20 +1167,21 @@ function LocationPicker({value, onChange, userId}) {
 // "Adding to: <school> · <department>" — always visible where items are created, with a
 // switcher when the user has more than one school/program or department.
 function ProgramPicker({ctx, readOnly, label="Saving to"}){
-  if(!ctx || !ctx.org || IS_BINTROVE) return null;
+  if(!ctx || !ctx.org) return null;
+  if(IS_BINTROVE && (ctx.programs||[]).length<2) return null; // only when a home is shared with them
   const {org, programs=[], activeVertical, deptChoices=[], switchProgram, switchVertical} = ctx;
   const sel = {width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid var(--border)",background:"var(--surface)",color:"var(--text)",fontSize:14,fontFamily:"inherit",marginTop:6};
   const vLabel = v => VLABELS_M[v] || (v ? v.charAt(0).toUpperCase()+v.slice(1) : "");
   return h("div",{className:"program-picker",style:{padding:"10px 12px",marginBottom:14,borderRadius:10,background:"rgba(212,168,67,.08)",border:"1px solid rgba(212,168,67,.25)"}},
     h("div",{style:{fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:1,color:"var(--muted)"}},label),
     (programs.length>=2 && !readOnly)
-      ? h("select",{value:org.id,onChange:e=>switchProgram(e.target.value),style:sel,"aria-label":"School / program"},
+      ? h("select",{value:org.id,onChange:e=>switchProgram(e.target.value),style:sel,"aria-label":IS_BINTROVE?"Home":"School / program"},
           programs.map(p=>h("option",{key:p.id,value:p.id},p.name)))
       : h("div",{style:{fontWeight:700,fontSize:15,marginTop:4}},org.name||"Your Program"),
     (deptChoices.length>=2 && !readOnly)
       ? h("select",{value:activeVertical||"",onChange:e=>switchVertical(e.target.value),style:sel,"aria-label":"Department"},
           deptChoices.map(v=>h("option",{key:v,value:v},vLabel(v))))
-      : (activeVertical ? h("div",{style:{fontSize:13,color:"var(--muted)",marginTop:2}},vLabel(activeVertical)) : null)
+      : (activeVertical && !IS_BINTROVE ? h("div",{style:{fontSize:13,color:"var(--muted)",marginTop:2}},vLabel(activeVertical)) : null)
   );
 }
 
@@ -1226,7 +1227,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       const res = await fetch(`${SB_URL}/functions/v1/scan-item`,{
         method:"POST",
         headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+(session?.access_token||"") },
-        body: JSON.stringify({ url, mode, categories: CATS.map(c=>({id:c.id,label:c.label})), conditions: CONDS })
+        body: JSON.stringify({ url, mode, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: CATS.map(c=>({id:c.id,label:c.label})), conditions: CONDS })
       });
       const d = await res.json().catch(()=>({}));
       if(!res.ok || d.error){ setScanErr(d.message||"Couldn't scan that photo — fill in the details below."); return "details"; }
@@ -2301,6 +2302,7 @@ function CategoriesManager({ org, userId }) {
   };
 
   if (!canManage) return null;
+  const guest = IS_BINTROVE && !!org?._isMember; // the built-in names are kept on the owner's account
   const row = { display:"flex", alignItems:"center", justifyContent:"space-between", padding:"8px 0", borderBottom:"1px solid var(--border)" };
   return h("div", { className:"card card-p", style:{ marginBottom:16 } },
     h("div", { style:{ fontSize:12, fontWeight:700, textTransform:"uppercase", letterSpacing:1, color:"var(--muted)", marginBottom:14 } }, "Inventory categories"),
@@ -2317,12 +2319,12 @@ function CategoriesManager({ org, userId }) {
         )
       ))
     ),
-    h("div", { style:{ fontSize:11, fontWeight:700, color:"var(--muted)", margin:"0 0 4px" } }, "Built-in categories"),
-    builtins.map(c => { const cur = biLabel(c.id, c.label); return h("div", { key:c.id, style:row },
+    !guest && h("div", { style:{ fontSize:11, fontWeight:700, color:"var(--muted)", margin:"0 0 4px" } }, "Built-in categories"),
+    !guest && builtins.map(c => { const cur = biLabel(c.id, c.label); return h("div", { key:c.id, style:row },
       h("span", { style:{ fontSize:14 } }, c.icon + " " + cur),
       h("button", { className:"btn btn-ghost btn-sm", onClick:()=>renameBuiltin(c.id,c.label) }, "Rename")
     ); }),
-    h("div", { style:{ fontSize:11, color:"var(--muted)", marginTop:10, fontStyle:"italic" } }, "Categories apply to this program and show across the app and the website.")
+    h("div", { style:{ fontSize:11, color:"var(--muted)", marginTop:10, fontStyle:"italic" } }, IS_BINTROVE ? "Categories apply to this home and show across the app and the website." : "Categories apply to this program and show across the app and the website.")
   );
 }
 
@@ -2347,8 +2349,11 @@ function ProfileTab({user, org, onSignOut, ctx}) {
         h("div",{style:{fontSize:13,color:"var(--muted)",marginTop:3}},user?.email),
         org?.plan&&h("div",{style:{display:"inline-block",marginTop:8,padding:"3px 12px",background:"rgba(212,168,67,.15)",color:"var(--gold)",borderRadius:12,fontSize:12,fontWeight:700,textTransform:"uppercase",letterSpacing:.5}},org.plan," plan")
       ),
-      (ctx && ((ctx.programs||[]).length>=2 || (ctx.deptChoices||[]).length>=2)) ? h(ProgramPicker,{ctx,label:"Active school / program"}) : null,
-      h("div",{className:"card card-p",style:{marginBottom:16}},
+      (ctx && ((ctx.programs||[]).length>=2 || (ctx.deptChoices||[]).length>=2)) ? h(ProgramPicker,{ctx,label:IS_BINTROVE?"Open home":"Active school / program"}) : null,
+      // BinTrove: the home's own details belong to its owner, not to people it's shared with.
+      (IS_BINTROVE && org?._isMember) ? h("div",{className:"card card-p",style:{marginBottom:16,fontSize:14,lineHeight:1.6,color:"var(--muted)"}},
+        (org.owner_name||"Its owner")+" shares this home with you. You can see, add, edit and delete its bins and items.")
+      : h("div",{className:"card card-p",style:{marginBottom:16}},
         h("div",{style:{fontSize:12,fontWeight:700,textTransform:"uppercase",letterSpacing:1,color:"var(--muted)",marginBottom:14}},"Organization"),
         h("div",{className:"fg"},h("label",{className:"fl"},"Name"),h("input",{className:"fi",value:f.name||"",onChange:e=>upd("name",e.target.value)})),
         h("div",{className:"fg"},h("label",{className:"fl"},"Location"),h("input",{className:"fi",value:f.location||"",onChange:e=>upd("location",e.target.value),placeholder:"City, State"})),
@@ -2613,15 +2618,27 @@ function App() {
       // Same rules + same saved choice (t4u_active_program) as the website, so the phone
       // writes to the school the user picked on the web. (Was .single() → wrong school
       // for anyone with 2+ memberships.)
-      const{data:memberRows}=await SB.from("org_members")
+      // BinTrove: homes shared with this person come through my_shared_homes, which leaves out the
+      // owner's billing, email and notes (same as src/core/home-sharing.js on the website).
+      const sharedHomes = IS_BINTROVE
+        ? await SB.rpc("my_shared_homes").then(({data})=>(Array.isArray(data)?data:[]).filter(x=>x.active).map(x=>({org_id:x.id,role:null,vertical:null,orgs:x})),()=>[])
+        : null;
+      const{data:memberRows}=IS_BINTROVE ? {data:sharedHomes} : await SB.from("org_members")
         .select("org_id,role,vertical,orgs(id,name)")
         .eq("user_id",user.id);
-      const{data:ownedOrgs}=IS_BINTROVE ? {data:[]} : await SB.from("orgs").select("id,name").eq("owner_id",user.id);
-      const pick = pickActiveProgram(ownedOrgs, memberRows, lsGet("t4u_active_program"), user.id);
-      setPrograms(pick.list.map(e=>({id:e.org_id, name:(e.orgs&&e.orgs.name)||"Program"})));
+      const{data:ownedOrgs}=await SB.from("orgs").select("id,name").eq("owner_id",user.id);
+      let savedId = lsGet("t4u_active_program");
+      // BinTrove: nothing chosen yet on this device, so open their own home if it has things in it.
+      if(IS_BINTROVE && !savedId && sharedHomes.length){
+        const{data:own}=await SB.from("items").select("id").eq("org_id",user.id).limit(1);
+        if(own && own.length) savedId = user.id;
+      }
+      const pick = pickActiveProgram(ownedOrgs, memberRows, savedId, user.id);
+      setPrograms(pick.list.map(e=>({id:e.org_id, name:IS_BINTROVE ? ((e.orgs&&e.orgs.name)||"My Home")+(e._own?"":" (shared with you)") : (e.orgs&&e.orgs.name)||"Program"})));
       const targetOrgId = pick.targetOrgId;
       const memberRole  = pick.memberRole;
-      const{data:orgRow}=await SB.from("orgs").select("*").eq("id",targetOrgId).single();
+      const{data:orgRow}=(IS_BINTROVE && pick.isMember) ? {data:pick.active.orgs}
+        : await SB.from("orgs").select("*").eq("id",targetOrgId).single();
       // Same guard as the website: an org that merely shares the user's id but was handed
       // to another owner is not theirs.
       const orgData = (!pick.active && orgRow && orgRow.owner_id && orgRow.owner_id !== user.id) ? null : orgRow;

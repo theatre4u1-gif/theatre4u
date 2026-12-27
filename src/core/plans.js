@@ -80,23 +80,25 @@ export function schoolScanLimitFor(plan) {
   return SCHOOL_SCAN_LIMITS[plan || "free"] || SCHOOL_SCAN_LIMITS.free;
 }
 
+// shareWith: people a home can be shared with, not counting its owner. The database enforces it
+// (home_share_limit in backends/bintrove/staged-sql/20261227_home_sharing.sql) — keep the two in sync.
 export const BINTROVE_PLANS_DEF = {
-  free:      { label:"Free",      maxBins:3,        maxItems:30,       annualPrice:0,  users:1,
+  free:      { label:"Free",      maxBins:3,        maxItems:30,       annualPrice:0,  shareWith:0,
     blurb:"Try it out — catalog a few bins and see how it works.",
     features:["QR labels for every bin","Photos, search & locations","CSV export"] },
-  starter:   { label:"Starter",   maxBins:10,       maxItems:100,      annualPrice:24, users:1,
+  starter:   { label:"Starter",   maxBins:10,       maxItems:100,      annualPrice:24, shareWith:0,
     blurb:"A closet, the garage, or your holiday bins.",
     features:["Everything in Free","10 bins · 100 items","1 user"] },
-  home:      { label:"Home",      maxBins:30,       maxItems:300,      annualPrice:59, users:2,
+  home:      { label:"Home",      maxBins:30,       maxItems:300,      annualPrice:59, shareWith:2,
     blurb:"A whole household — share with your partner.",
     features:["Everything in Starter","30 bins · 300 items","Share with 2 people"] },
-  home_plus: { label:"Home Plus", maxBins:Infinity, maxItems:Infinity, annualPrice:89, users:5,
+  home_plus: { label:"Home Plus", maxBins:Infinity, maxItems:Infinity, annualPrice:89, shareWith:5,
     blurb:"No limits — perfect for a big house or a move.",
     features:["Everything in Home","Unlimited bins & items","Share with up to 5"] },
   // One-time Move pass: unlimited for 30 days, then reverts to Free (data preserved).
-  move:      { label:"Move", maxBins:Infinity, maxItems:Infinity, annualPrice:29, users:5, oneTime:true, windowDays:30,
+  move:      { label:"Move", maxBins:Infinity, maxItems:Infinity, annualPrice:29, shareWith:5, oneTime:true, windowDays:30,
     blurb:"Moving? Unlimited bins & items for 30 days — one payment, no subscription.",
-    features:["Unlimited bins & items for 30 days","150 AI scans to catalog fast","Household sharing","All data preserved after it ends"] },
+    features:["Unlimited bins & items for 30 days","150 AI scans to catalog fast","Share with up to 5","All data preserved after it ends"] },
 };
 
 export const PLANS_DEF = {

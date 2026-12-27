@@ -29,6 +29,8 @@ import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
+import { JoinHome } from "./bintrove-sharing.jsx";
+import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
 import { POINT_EARN_RATES, POINTS_PER_DOLLAR, POINTS_FREE_MONTH, POINTS_MAX_BALANCE, POINTS_EXPIRE_DAYS, PLATFORM_FEE_PCT, POINTS_MIN_REDEEM, MILESTONE_POINTS } from "./points-config.js";
 import { Ic } from "./icons.jsx";
 import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight } from "./ui.jsx";
@@ -92,10 +94,21 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   });
   const [publicItemId,     setPublicItemId]     = useState(() => _parseHash(window.location.hash).itemId);
   const [deepLinkLocation, setDeepLinkLocation] = useState(() => _parseHash(window.location.hash).locationId);
+  // BinTrove: a link inviting this person to share someone's home (/#/join/<secret>), kept until used.
+  const [homeInvite, setHomeInvite] = useState(() => IS_BINTROVE ? captureHomeInvite() : null);
+  const [homeInviteFor, setHomeInviteFor] = useState(null); // whose home it is, or why the link doesn't work
+  useEffect(()=>{
+    if(!homeInvite){ setHomeInviteFor(null); return; }
+    let live = true;
+    homeInviteInfo(SB, homeInvite).then(r=>{ if(live) setHomeInviteFor(r); });
+    return ()=>{ live = false; };
+  },[homeInvite]);
+  const closeHomeInvite = () => { dropHomeInvite(); setHomeInvite(null); };
   const [deepLinkCategory, setDeepLinkCategory] = useState(null);
   const [publicOrgSlug,    setPublicOrgSlug]    = useState(() => _parseHash(window.location.hash).orgSlug);
   useEffect(()=>{
     const onHash = () => {
+      if (IS_BINTROVE) { const inv = captureHomeInvite(true); if (inv) { setHomeInvite(inv); return; } }
       const { itemId, locationId, orgSlug } = _parseHash(window.location.hash);
       setPublicItemId(itemId);
       setDeepLinkLocation(locationId);
@@ -329,7 +342,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // membership queries below see them. No-op for users with nothing pending.
       try { await SB.rpc("claim_pending_memberships"); } catch (e) { /* non-fatal */ }
       // Check if user is a member of one or more orgs (team member or program director)
-      const { data: memberRows } = await SB.from("org_members")
+      // BinTrove homes shared with someone come through a function that leaves out the owner's
+      // billing, email and notes; the row itself stays private to the owner.
+      const { data: memberRows } = IS_BINTROVE ? { data: await loadSharedHomes(SB) } : await SB.from("org_members")
         .select("org_id, role, vertical, orgs(*)")
         .eq("user_id", user.id);
       // Load EVERY org this user OWNS (owner_id-based, Phase 8) — a multi-program owner
@@ -344,7 +359,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
       // Pick the active program: a saved preference if still valid, else the prior
       // default (first REAL membership), else the first owned org.
-      const savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      let savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      if (IS_BINTROVE && !savedId && memberRows.length && await ownHomeInUse(SB, user.id)) savedId = user.id;
       const firstRealRow = (memberRows && memberRows.length) ? memberRows[0] : null;
       const defaultEntry = firstRealRow
         ? (memberList.find(e => e.org_id === firstRealRow.org_id) || memberList[0] || null)
@@ -366,7 +382,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         : null;
       setMemberVerticals(_memberVerticals);
 
-      const{data:orgRow}=await SB.from("orgs").select("*").eq("id",targetOrgId).single();
+      const{data:orgRow}=(IS_BINTROVE && realMembership) ? {data:realMembership.orgs}
+        : await SB.from("orgs").select("*").eq("id",targetOrgId).single();
       // Guard the legacy "org.id === user.id ⇒ owner" fallback. If the user owns no orgs
       // (owner_id) and holds no membership, and the org that happens to share their user id
       // has been handed to someone else (owner_id now points to another user), it is no
@@ -418,7 +435,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // BinTrove: first load of a brand-new household. A database trigger creates the org with
       // the login, so this (not the "no org" branch above) is where every new home passes through.
       if(IS_BINTROVE && orgData && !realMembership && isBrandNew(orgData.created_at)){
-        startFirstRun(orgData.id);
+        if(!homeInvite) startFirstRun(orgData.id); // someone joining another home isn't here to add a first item
         recordSignup(SB, orgData.id, user.app_metadata?.provider || "email");
       }
       // OAuth (Google) login tracking — the password path logs at sign-in; OAuth redirects skip
@@ -563,6 +580,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     const{data,error}=await SB.from("items").insert(row).select().single();
     if(error){
       if(IS_BINTROVE && /BINTROVE_CAP/.test(error.message||"")){
+        if(org?._isMember){ alert("This home has reached its plan's item limit. Its owner can upgrade to add more."); return null; }
         alert("You've reached your plan's item limit. Upgrade to add more — opening your account.");
         setMob(false); setPage("profile"); return null;
       }
@@ -724,7 +742,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       const p = e.state?.t4uPage;
       // BinTrove: a label scanned into an open tab also lands here, with no state. Leave the
       // address alone so the hashchange handler above can read which label it was.
-      if (!p && IS_BINTROVE && /^#\/(item|location)\//.test(window.location.hash)) return;
+      if (!p && IS_BINTROVE && /^#\/(item|location|join)\//.test(window.location.hash)) return;
       if (p) {
         setPage(p); setMob(false); setActiveSchool(null);
       } else {
@@ -776,6 +794,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       setCustomCats(data||[]);
       setCustCatVer(v=>v+1);
     });
+    if(IS_BINTROVE && org?._isMember){ setOrgLabels(org.vertical_labels||null, org.category_labels||null); return ()=>{ cancelled=true; }; }
     // Per-org department/category name overrides for the active org.
     SB.from("orgs").select("vertical_labels,category_labels").eq("id", oid).maybeSingle().then(({data})=>{
       if(cancelled) return;
@@ -912,6 +931,14 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, pendingInvite, inviteReady]);
 
+  // BinTrove: a scanned label belongs to another home this person can open, so open that home there.
+  const openOtherHome = (orgId, scan) => {
+    if (!memberships.some(m=>m.org_id===orgId)) return;
+    try { localStorage.setItem("t4u_active_program", orgId); } catch(e) { return; }
+    saveScan(scan);
+    window.location.reload();
+  };
+
   // Navigate to inventory when location QR is scanned and user is logged in
   useEffect(()=>{
     if (deepLinkLocation && loaded && user) {
@@ -1020,7 +1047,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // BinTrove (app.bintrove.com): logged-out users get the consumer sign-up/sign-in — NOT the school landing.
   // Only triggers when IS_BINTROVE; Theatre4u/ArtsTracker are byte-identical.
-  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} onAuth={u=>{setUser(u);}}/></>);
+  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} invite={homeInvite?homeInviteFor:null} onAuth={u=>{setUser(u);}}/></>);
 
   // Native app, not signed in → full-screen mobile sign-in (no desktop landing page).
   if(!user && IS_NATIVE_APP) return(
@@ -1079,7 +1106,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   </div>
                 </div>
                 <div style={{marginTop:8,display:"flex",alignItems:"center",gap:6}}>
-                  <span style={{padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
+                  {/* In a home someone shares with me, its plan isn't mine to see or change. */}
+                  <span style={{display:IS_BINTROVE&&org?._isMember?"none":undefined,padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
                     {plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
                   </span>
                   {IS_ARTSTRACKER && org?.vertical && (
@@ -1094,9 +1122,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     value={org?.id || ""}
                     onChange={e=>{ try{ localStorage.setItem("t4u_active_program", e.target.value);}catch(err){} window.location.reload(); }}
                     style={{marginTop:8,width:"100%",padding:"6px 8px",borderRadius:7,border:"1px solid var(--border)",background:"var(--surface)",color:"var(--linen)",fontSize:12,fontFamily:"inherit",cursor:"pointer"}}
-                    title="Switch between the programs you direct">
+                    title={IS_BINTROVE ? "Switch between homes" : "Switch between the programs you direct"} aria-label={IS_BINTROVE ? "Home" : "Program"}>
                     {memberships.map(m=>(
-                      <option key={m.org_id} value={m.org_id}>{m.orgs?.name || "Program"}</option>
+                      <option key={m.org_id} value={m.org_id}>{IS_BINTROVE ? (m.orgs?.name || "My Home") + (m._own ? "" : " (shared with you)") : (m.orgs?.name || "Program")}</option>
                     ))}
                   </select>
                 )}
@@ -1205,7 +1233,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                       ❓ Help & Tutorials
                     </a>
                   )}
-                  {plan==="free"&&!isAdmin&&(
+                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&org?._isMember)&&(
                     <button className="btn btn-sm btn-full" style={{background:"linear-gradient(135deg,var(--gold),var(--amber))",border:"none",color:"#1a0f00",fontSize:13,fontWeight:800,padding:"9px 12px",letterSpacing:.2}} onClick={()=>nav(IS_BINTROVE?"profile":"settings")}>
                       ⭐ Upgrade Plan
                     </button>
@@ -1357,7 +1385,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="dashboard"   && (IS_BINTROVE
                     ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }}/>
                     : <Dashboard   items={vItems} org={viewOrg} plan={plan} pointBalance={creditBalance} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} goMarketplace={()=>nav("marketplace")} goCommunity={()=>nav("community")} goProfile={()=>nav("profile")} goPoints={()=>nav("points")}/>)}
-                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }}/>}
+                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null}/>}
                   {page==="inventory"   && activeSchool && (
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>
@@ -1376,8 +1404,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="reports"     && <Reports     items={activeSchool ? schoolItems : vItems} plan={plan} org={viewOrg} userId={org?.id || user?.id} userEmail={user?.email}/>}
                   {page==="funding"     && <FundingPage userId={org?.id || user?.id} org={viewOrg} plan={plan}/>}
                   {page==="prop28"      && <Prop28Page  userId={org?.id || user?.id} org={viewOrg} onNav={nav}/>}
-                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
-              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
+                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
+              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
                   {page==="district"    && (plan==="district" || ownsDistrict || facDistrict) && <DistrictDashboard user={user} plan={plan} onSwitchSchool={switchSchool} isFacilitator={!!facDistrict}/>}
                   {page==="myschool"    && isCoord && <SchoolCoordinatorDashboard user={user} onSwitchSchool={switchSchool}/>}
                   {page==="facschools"  && facDistrict && (
@@ -1423,6 +1451,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
           onMore={()=>setMob(m=>!m)}
         />
       )}
+
+      {IS_BINTROVE && homeInvite && <JoinHome token={homeInvite} info={homeInviteFor} email={user?.email} onClose={closeHomeInvite}/>}
 
       {/* ── Legal Modals ── */}
       {legalPage==="terms"&&<LegalModal title="Terms of Service" onClose={()=>setLegalPage(null)}>{TERMS_CONTENT.map(([h,b])=><div key={h} style={{marginBottom:16}}><div style={{fontWeight:700,color:"#d4a843",marginBottom:4,fontSize:13}}>{h}</div><div>{b}</div></div>)}</LegalModal>}

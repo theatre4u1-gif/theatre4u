@@ -10,6 +10,7 @@ import { APP_NAME, APP_EMAIL, SUPABASE_URL, APPLE_SIGNIN_ENABLED } from "./confi
 import { LegalModal } from "./ui.jsx";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey } from "./helpers.js";
+import { captureHomeInvite, inviteError, inviteLink } from "./home-sharing.js";
 import { recordSignup, isInAppBrowser, isHolidayPath } from "./bintrove-signup.js";
 import { BinTroveHolidayHeader, BinTroveHolidayMore } from "./bintrove-holiday.jsx";
 
@@ -18,7 +19,8 @@ const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", C
 
 // scanned: "bin" | "item" when a QR label brought them here. Labels are mostly scanned by the
 // household that printed them, so those visits open on sign-in instead of sign-up.
-export function BinTroveAuthScreen({ onAuth, scanned = null }) {
+// invite: what home_invite_info said about the household invite link that brought them here.
+export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
   const [mode, setMode] = useState(scanned ? "login" : "signup"); // consumers land on sign-up
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
@@ -109,8 +111,11 @@ export function BinTroveAuthScreen({ onAuth, scanned = null }) {
 
   // Keep any campaign tags on the copied link so the visit is still credited to its source.
   const copyLink = async () => {
-    try { await navigator.clipboard.writeText(window.location.href); setLinkCopied(true); }
-    catch (e) { window.prompt("Copy this link:", window.location.href); }
+    // An invite's secret has left the address, so put it back in the copy; a new browser needs it to join.
+    const token = invite && captureHomeInvite();
+    const link = token ? inviteLink(token, window.location.origin) : window.location.href;
+    try { await navigator.clipboard.writeText(link); setLinkCopied(true); }
+    catch (e) { window.prompt("Copy this link:", link); }
   };
 
   const oauthSignIn = async (provider) => {
@@ -174,6 +179,14 @@ export function BinTroveAuthScreen({ onAuth, scanned = null }) {
           <p style={{ textAlign: "center", color: "#5d706d", fontSize: 14, margin: "0 0 10px" }}>
             {mode === "signup" ? "3 bins free forever. No credit card." : scanned ? "Sign in to open the " + scanned + " you scanned." : "Sign in to find what's in every bin."}
           </p>
+          {invite && (
+            <div data-testid="bt-invite-banner" style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 11, padding: "11px 14px", fontSize: 13.5, lineHeight: 1.5, color: INK, marginBottom: 14, overflowWrap: "anywhere" }}>
+              {invite.ok
+                ? <><b style={{ color: TEAL_D }}>{invite.owner || "Someone"} invited you to share {invite.home}.</b> {mode === "signup" ? "Create your free account to join, or sign in if you already have one." : "Sign in to join."}</>
+                : invite.error === "used" ? <>This invite link has already been used. <b style={{ color: TEAL_D }}>If you're the one who joined, sign in to open the home.</b></>
+                : inviteError(invite.error)}
+            </div>
+          )}
           {scanned && mode === "login" && (
             <div data-testid="bt-scan-note" style={{ margin: "0 0 14px", background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 11, padding: "11px 13px", fontSize: 13.5, lineHeight: 1.5, color: "#44534f" }}>
               <b style={{ color: TEAL_D }}>Not your {scanned}?</b> Only the household it belongs to can see {scanned === "bin" ? "what's inside. They can send you a share link to this bin." : "this item."}

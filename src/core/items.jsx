@@ -221,7 +221,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`,{
         method:"POST",
         headers:{ "Content-Type":"application/json", "Authorization":`Bearer ${session?.access_token||""}` },
-        body: JSON.stringify({ url, vertical, categories: vCATS.map(c=>({id:c.id,label:c.label})), conditions: vCONDS }),
+        body: JSON.stringify({ url, vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: vCATS.map(c=>({id:c.id,label:c.label})), conditions: vCONDS }),
       });
       const d = await res.json().catch(()=>({}));
       if(!res.ok || d.error){ setScanErr(d.message||"The scan didn't work — you can still add the item manually."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }

@@ -6,6 +6,7 @@ import { SB, callEdgeFn } from "./supabase.js";
 import { BINTROVE_PLANS_DEF, BINTROVE_LINKS, stripeLink, scanLimitFor } from "./plans.js";
 import { AccountInvoices } from "./billing.jsx";
 import { useCurrentSale } from "./promo-bar.jsx";
+import { ShareHomeCard, SharedWithMeCard, openOwnHome } from "./bintrove-sharing.jsx";
 import { canBuyOnSale, salePrice, withSaleCode } from "./promo.js";
 
 // Start of the current scan period for a plan (mirrors scan-item edge function).
@@ -22,7 +23,41 @@ const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", C
 const ORDER = ["free", "starter", "home", "home_plus"];
 const fmtCap = (n) => (n === Infinity || n === null ? "Unlimited" : n);
 
-export function BinTroveAccount({ user, org }) {
+// Someone a home is shared with: whose home this is, and their own sign-in. Nothing here can change
+// the owner's plan, billing or account, so none of the owner's cards below are shown to them.
+export function BinTroveAccount({ user, org, hasOwnHome = false }) {
+  return org?._isMember ? <GuestAccount user={user} org={org} hasOwnHome={hasOwnHome} /> : <OwnerAccount user={user} org={org} />;
+}
+
+const accountWrap = { maxWidth: 820, margin: "0 auto", padding: "8px 4px 40px", color: INK, fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" };
+const accountCard = { background: "#fff", border: "1px solid " + LINE, borderRadius: 16, padding: 22, marginBottom: 18 };
+const accountBtn = { background: "none", border: "1.5px solid " + LINE, color: INK, padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" };
+const signOut = async () => { try { await SB.auth.signOut(); } catch (e) {} window.location.href = "/"; };
+
+function GuestAccount({ user, org, hasOwnHome }) {
+  return (
+    <div style={accountWrap}>
+      <div style={accountCard}>
+        <div style={{ fontSize: 13, color: MUT, fontWeight: 700, letterSpacing: .3 }}>YOU'RE IN A SHARED HOME</div>
+        <div style={{ fontSize: 24, fontWeight: 800, margin: "2px 0 8px", color: TEAL, overflowWrap: "anywhere" }}>{org.name}</div>
+        <div style={{ fontSize: 14, color: MUT, lineHeight: 1.55 }}>
+          {org.owner_name ? org.owner_name + " shares this home with you." : "This home is shared with you."} You can see, add, edit and delete its bins and items. Its owner looks after the plan, billing and who it's shared with.
+        </div>
+        {hasOwnHome && <button onClick={() => openOwnHome(user.id)} style={{ ...accountBtn, marginTop: 14 }}>Open my own home</button>}
+      </div>
+      <SharedWithMeCard user={user} activeId={org.id} />
+      <div style={accountCard}>
+        <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 12 }}>Account</div>
+        <div style={{ fontSize: 14, color: MUT, marginBottom: 4 }}>Signed in as</div>
+        <div style={{ fontSize: 15, marginBottom: 16, overflowWrap: "anywhere" }}>{user?.email}</div>
+        <button onClick={signOut} style={accountBtn}>Sign out</button>
+        {hasOwnHome && <div style={{ fontSize: 12, color: MUT, marginTop: 12 }}>To upgrade your own home or close your account, open your own home first.</div>}
+      </div>
+    </div>
+  );
+}
+
+function OwnerAccount({ user, org }) {
   const plan = (org?.home_plan) || "free";
   const def = BINTROVE_PLANS_DEF[plan] || BINTROVE_PLANS_DEF.free;
   const [bins, setBins] = useState(null);
@@ -49,7 +84,6 @@ export function BinTroveAccount({ user, org }) {
     return () => { live = false; };
   }, [orgId, plan]);
 
-  const signOut = async () => { try { await SB.auth.signOut(); } catch (e) {} window.location.href = "/"; };
   const [closing, setClosing] = useState(false);
   const closeAccount = async () => {
     if (!window.confirm("Close your BinTrove account and delete all your bins, items, and photos? This cannot be undone.")) return;
@@ -63,8 +97,7 @@ export function BinTroveAccount({ user, org }) {
     setClosing(false);
   };
 
-  const wrap = { maxWidth: 820, margin: "0 auto", padding: "8px 4px 40px", color: INK, fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" };
-  const card = { background: "#fff", border: "1px solid " + LINE, borderRadius: 16, padding: 22, marginBottom: 18 };
+  const wrap = accountWrap, card = accountCard;
   const Bar = ({ used, cap }) => {
     const pct = (cap === Infinity || cap === null || !cap) ? (used ? 8 : 0) : Math.min(100, Math.round((used / cap) * 100));
     const full = cap !== Infinity && cap !== null && used >= cap;
@@ -151,6 +184,9 @@ export function BinTroveAccount({ user, org }) {
         </div>
       </div>
 
+      <ShareHomeCard orgId={orgId} homeName={org?.name} />
+      <SharedWithMeCard user={user} activeId={orgId} />
+
       {plan !== "home_plus" && (
         <div style={card}>
           <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>Need more room?</div>
@@ -183,7 +219,7 @@ export function BinTroveAccount({ user, org }) {
         <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 12 }}>Account</div>
         <div style={{ fontSize: 14, color: MUT, marginBottom: 4 }}>Signed in as</div>
         <div style={{ fontSize: 15, marginBottom: 16 }}>{user?.email}</div>
-        <button onClick={signOut} style={{ background: "none", border: "1.5px solid " + LINE, color: INK, padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>Sign out</button>
+        <button onClick={signOut} style={accountBtn}>Sign out</button>
         <div style={{ marginTop: 18, paddingTop: 16, borderTop: "1px solid " + LINE }}>
           <button onClick={closeAccount} disabled={closing} style={{ background: "none", border: "none", color: "#b0493e", fontSize: 13, fontWeight: 600, cursor: "pointer", textDecoration: "underline" }}>{closing ? "Closing…" : "Close my account"}</button>
           <div style={{ fontSize: 12, color: MUT, marginTop: 4 }}>Permanently deletes your account and all your bins, items, and photos.</div>

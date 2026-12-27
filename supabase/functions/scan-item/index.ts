@@ -73,9 +73,14 @@ Deno.serve(async (req) => {
     const { data: userData, error: userErr } = await sb.auth.getUser(token);
     const user = userData?.user;
     if (userErr || !user) return json({ error: "auth", message: "Please sign in and try again." }, 401);
-    const orgId = user.id;
-
     const bodyIn = await req.json().catch(() => ({}));
+    // BinTrove: scanning in a home someone shares with you uses that home's scans, but only if the
+    // database says you may (shared_homes_for exists on the BinTrove project only). Anything else is your own.
+    let orgId = user.id;
+    if (typeof bodyIn?.org_id === "string" && bodyIn.org_id !== user.id) {
+      const { data: shared } = await sb.rpc("shared_homes_for", { p_user: user.id });
+      if (Array.isArray(shared) && shared.includes(bodyIn.org_id)) orgId = bodyIn.org_id;
+    }
     const url = bodyIn?.url;
     const mode = bodyIn?.mode === "batch" ? "batch" : "single";
     if (!url || typeof url !== "string") return json({ error: "input", message: "No image provided." }, 400);

@@ -339,7 +339,7 @@ function StorageRack({ loc, items, onUpdate }) {
 }
 
 // ── Main LocationsPanel ─────────────────────────────────────────────────────
-export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre" }) {
+export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre", canPublish=true }) {
   const [locations,    setLocations]    = useState([]);
   const [loading,      setLoading]      = useState(true);
   const [modal,        setModal]        = useState(null);
@@ -377,7 +377,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
     } else {
       const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical: vertical || "theatre", ...payload, map_pins: [], rack_slots: {} }).select().single();
       if (error) {
-        if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash("You've reached your plan's bin limit — upgrade in Account to add more.");
+        if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash(canPublish ? "You've reached your plan's bin limit — upgrade in Account to add more." : "This home has reached its plan's bin limit. Its owner can upgrade to add more.");
         else flash("❌ " + EM.fundingSave.body);
       }
       else { setLocations(p => [...p, data]); setActiveRoom(data.id); flash("✓ Location added"); setModal(null); }
@@ -507,7 +507,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
                     onClick={() => (typeof window!=="undefined" && window.__t4u_nav_labels)
                       ? window.__t4u_nav_labels({ mode:"locations", selectId: currentLoc.id })
                       : printLocationQR(currentLoc)}>🖨 Print QR Label</button>
-                  {IS_BINTROVE && <button className="btn btn-o bsm" style={{ fontSize:11 }} disabled={sharing}
+                  {IS_BINTROVE && canPublish && <button className="btn btn-o bsm" style={{ fontSize:11 }} disabled={sharing}
                     title="Copy a read-only link to this bin's contents — anyone with the link can see what's inside (no account needed)"
                     onClick={() => shareLocation(currentLoc)}>{sharing ? "…" : "🔗 Share"}</button>}
                   <button className="btn btn-o bsm" onClick={() => { setActive(currentLoc); setModal("edit"); }}>Edit</button>

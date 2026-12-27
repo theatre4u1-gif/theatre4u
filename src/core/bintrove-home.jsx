@@ -12,6 +12,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
   const add = openAdd || goInventory;
   const [bins, setBins] = useState(null);
   const orgId = org?.id;
+  const guest = !!org?._isMember; // this home is shared with them; they don't own it
   const firstName = (org?.director_name || "").trim().split(" ")[0] || "";
   const plan = (org?.home_plan) || "free";
   const planDef = BINTROVE_PLANS_DEF[plan] || BINTROVE_PLANS_DEF.free;
@@ -85,7 +86,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
       {/* Hero */}
       <div style={{ background: "linear-gradient(135deg," + TEAL + "," + TEAL_D + ")", borderRadius: 18, padding: "26px 24px", color: "#fff", marginBottom: 18 }}>
         <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: .4, color: "#bfe3dd" }}>🏠 BINTROVE</div>
-        <h1 style={{ fontSize: "clamp(22px,4vw,30px)", margin: "6px 0 4px" }}>{firstName ? "Welcome back, " + firstName + "." : "Welcome to BinTrove."}</h1>
+        <h1 style={{ fontSize: "clamp(22px,4vw,30px)", margin: "6px 0 4px" }}>{guest ? org.name : firstName ? "Welcome back, " + firstName + "." : "Welcome to BinTrove."}</h1>
         <p style={{ margin: 0, color: "#d6ece8", fontSize: 15 }}>Find what's in every bin — without opening a single one.</p>
         <button onClick={() => goInventory && goInventory()} style={{ marginTop: 16, background: GOLD, color: INK, border: "none", padding: "11px 20px", borderRadius: 11, fontWeight: 800, cursor: "pointer" }}>Find something →</button>
       </div>
@@ -148,8 +149,9 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
         {action("Browse my bins", "🔎", () => goInventory && goInventory())}
       </div>
 
-      {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show. */}
-      {itemCount > 0 && (
+      {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show.
+          Making a public link is the owner's call, so people a home is shared with don't see it. */}
+      {itemCount > 0 && !guest && (
         <div style={{ marginBottom: 22 }}>
           <button onClick={shareInventory} disabled={sharing} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: "#fff", border: "1.5px solid " + TEAL, color: TEAL, borderRadius: 11, padding: "9px 16px", fontWeight: 700, fontSize: 13.5, cursor: "pointer" }}>
             {sharing ? "Preparing…" : "🔗 Share my inventory"}
