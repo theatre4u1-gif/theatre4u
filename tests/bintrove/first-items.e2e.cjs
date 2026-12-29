@@ -423,7 +423,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
   const addOne = async (t) => { await t.inventory(); await t.page.getByRole("button", { name: /One at a time|Add First Item/ }).first().click(); await handAdd(t, "Holiday lights", /^\W*Add Item\W*$/); await t.page.getByTestId("bt-ask-bin").waitFor(); };
   for (const [label, size] of [["phone", PHONE], ["small phone", SMALL], ["computer", COMPUTER]])
     run("BinTrove · first item asks for a bin · " + label, { size, noBins: true }, async (t, ok) => {
-      await addOne(t); ok(t.db.items.length === 0, "nothing is saved until it's answered"); ok(await t.onScreen("Which bin is it in?"), "the question is on screen", await t.text());
+      await addOne(t); ok(t.db.items.length === 0, "nothing is saved until it's answered"); ok(await t.onScreen("Which bin is it in?"), "the question is on screen", await t.text()); ok(await t.onScreen("(It can also be a room, a shelf or a closet.)"), "and says it needn't be a bin");
       ok(await t.page.getByTestId("bt-ask-bin-save").isDisabled(), "needs a name first"); ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits");
       await t.page.getByTestId("bt-ask-bin-name").fill("Garage shelf"); await t.page.waitForTimeout(500); await t.shot("ask-first-" + size[0]);
       await t.page.getByTestId("bt-ask-bin-save").click(); ok(await t.onScreen('Saved "Holiday lights" in Garage shelf.'), "says where it is", await t.text());
@@ -470,7 +470,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     });
   const appAdd = async (t) => { await t.page.locator("nav button, .nav button, .bnav button, button").filter({ hasText: /Add/ }).first().click(); await t.page.getByRole("button", { name: /Skip →/ }).click(); await t.page.getByPlaceholder("e.g. Holiday lights").fill("Holiday lights"); await t.page.getByRole("button", { name: /Add to Inventory/ }).click(); };
   run("BinTrove · phone page (app.html) · first item asks for a bin", { url: "/app.html", noBins: true }, async (t, ok) => {
-    await appAdd(t); const ask = t.page.getByTestId("bt-ask-bin"); await ask.waitFor(); ok(t.db.items.length === 0 && /Which bin is it in\? Name one/i.test(await ask.innerText()), "asks before saving", await ask.innerText());
+    await appAdd(t); const ask = t.page.getByTestId("bt-ask-bin"); await ask.waitFor(); ok(t.db.items.length === 0 && /Which bin is it in\? Name one/i.test(await ask.innerText()), "asks before saving", await ask.innerText()); ok(/a room, a shelf or a closet/.test(await ask.innerText()), "and says it needn't be a bin");
     await t.page.getByLabel("New bin name").fill("Garage shelf"); await t.page.waitForTimeout(500); await t.shot("app-ask"); await ask.getByRole("button", { name: "Save" }).click(); await t.page.waitForTimeout(900);
     ok(t.db.bins.length === 1 && t.db.items.length === 1 && t.db.items[0].location_id === t.db.bins[0].id && t.db.items[0].vertical === "home", "one tap makes the bin and saves in it", t.db);
   });
@@ -501,14 +501,23 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     });
     run("BinTrove · several items, bins " + how, {}, async (t, ok) => {
       await t.inventory(); await set(t); await scanThree(t); ok(await t.page.getByTestId("bt-ask-bin").count() === 0 && await t.page.getByLabel("New bin name").count() === 0 && !/No bins yet/.test(await t.page.getByTestId("bt-batch-bin").innerText()), "never says there are no bins", await t.text());
-      if (how === "slow to load") { await t.page.waitForTimeout(3000); ok(/Pick one/.test(await t.page.getByTestId("bt-ask-bin").innerText()), "asks once they're known"); }
+      if (how === "slow to load") { await t.page.waitForTimeout(3000); ok(/Pick one/.test(await t.page.getByTestId("bt-ask-bin").innerText()), "asks once they're known"); ok(await t.page.getByTestId("bt-ask-any-place").count() === 1, "and says it needn't be a bin"); await t.shot("batch-note"); }
     });
     run("BinTrove · phone page (app.html) · one item, bins " + how, { url: "/app.html" }, async (t, ok) => { await set(t); await appAdd(t); await t.page.waitForTimeout(900); ok(await t.page.getByTestId("bt-ask-bin").count() === 0 && t.db.items.length === 1, "saves without asking", t.db.items); });
   }
+  for (const [brand, word, other] of [["bintrove", "Store", "Vendor / Supplier"], ["theatre4u", "Vendor / Supplier", "Store"], ["artstracker", "Vendor / Supplier", "Store"]])
+    run(brand + " · where it was bought is called " + word, { brand }, async (t, ok) => {
+      await t.inventory(); await t.page.getByRole("button", { name: /One at a time|Add First Item/ }).first().click(); await t.page.getByText(/Purchase & (Value|Funding)/).first().click();
+      const label = (w) => t.page.locator(".modal label").filter({ hasText: new RegExp("^" + w + "$") }); await label(word).scrollIntoViewIfNeeded();
+      ok(await label(word).count() === 1 && await label(other).count() === 0, "the right word for this site"); await t.shot("store-" + brand);
+      if (brand !== "bintrove") return;
+      await t.page.getByPlaceholder("e.g. Amazon, Target, Costco").fill("Costco"); await handAdd(t, "Lamp", /^\W*Add Item\W*$/); await t.page.getByTestId("bt-ask-bin-pick").selectOption(BIN); await t.page.getByTestId("bt-ask-bin-save").click(); await t.page.waitForTimeout(800);
+      ok(t.db.items[0]?.purchase_vendor === "Costco", "and it still saves in the same place", t.db.items);
+    });
   const appThree = async (t) => { await t.page.locator("button").filter({ hasText: /Add/ }).first().click(); const [fc] = await Promise.all([t.page.waitForEvent("filechooser"), t.page.getByRole("button", { name: /Scan several items/ }).click()]); await fc.setFiles(PHOTO); await t.page.getByText(/Found 3/).waitFor(); };
   const main = (t) => t.page.getByRole("button", { name: /^Add 3/ });
   run("BinTrove · phone page (app.html) · several items, bin name typed but not added", { url: "/app.html", noBins: true }, async (t, ok) => {
-    await appThree(t); ok(/without a bin/.test(await main(t).innerText()), "says so when no bin is named"); await t.page.getByLabel("New bin name").fill("Attic box"); ok(!/without a bin/.test(await main(t).innerText()), "and stops once one is typed"); await t.shot("app-typed");
+    await appThree(t); ok(await t.page.getByTestId("bt-ask-any-place").count() === 1, "says it needn't be a bin"); ok(/without a bin/.test(await main(t).innerText()), "says so when no bin is named"); await t.page.getByLabel("New bin name").fill("Attic box"); ok(!/without a bin/.test(await main(t).innerText()), "and stops once one is typed"); await t.shot("app-typed");
     await main(t).dblclick(); await t.page.waitForTimeout(1500); ok(t.db.bins.length === 1 && t.db.bins[0].name === "Attic box" && t.db.items.length === 3 && t.db.items.every((i) => i.location_id === t.db.bins[0].id), "makes that bin once and files all three in it", t.db);
   });
   run("BinTrove · phone page (app.html) · several items, bin can't be made", { url: "/app.html", noBins: true }, async (t, ok) => {

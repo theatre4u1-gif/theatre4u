@@ -586,7 +586,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           onChange={e=>upd("purchase_date",e.target.value)}/>
       </div>
       <div className="fg fu">
-        <label className="fl">Vendor / Supplier</label>
+        <label className="fl">{IS_BINTROVE?"Store":"Vendor / Supplier"}</label>
         <input className="fi" placeholder={IS_BINTROVE?"e.g. Amazon, Target, Costco":"e.g. Goodwill, Amazon, Drama Bookshop"}
           value={f.purchase_vendor||""} onChange={e=>upd("purchase_vendor",e.target.value)}/>
       </div>
@@ -644,7 +644,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       <div ref={el=>{ if(el&&!el.dataset.seen){ el.dataset.seen="1"; el.scrollIntoView({block:"center",behavior:"smooth"}); } }} data-testid="bt-ask-bin" role="group" aria-label="Which bin is it in?"
         style={{gridColumn:"1/-1",marginTop:20,background:"#FFF3D6",border:"2px solid #D99A1C",borderRadius:12,padding:"14px 16px"}}>
         <div style={{fontSize:16,fontWeight:800,color:"#0A5450",marginBottom:3}}>Which bin is it in?</div>
-        <div style={{fontSize:13,color:"#6b4e00",marginBottom:10,lineHeight:1.45}}>{storLocs.length?"Pick one so you can find it later.":"Name the box, shelf or drawer it lives in, so you can find it later."}</div>
+        <div style={{fontSize:13,color:"#6b4e00",marginBottom:10,lineHeight:1.45}}>{storLocs.length?"Pick one so you can find it later.":"Name one so you can find it later."} <span data-testid="bt-ask-any-place">(It can also be a room, a shelf or a closet.)</span></div>
         {storLocs.length>0&&(
           <select data-testid="bt-ask-bin-pick" aria-label="Pick a bin" className="fs" style={{marginBottom:8}} value={binAsk.id} onChange={e=>setBinAsk({id:e.target.value,name:""})}>
             <option value="">Pick a bin…</option>

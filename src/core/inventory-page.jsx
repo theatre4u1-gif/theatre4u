@@ -1268,6 +1268,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   const binPicker = IS_BINTROVE ? (
     <div data-testid={askBin ? "bt-ask-bin" : undefined} style={{ background: askBin ? "#FFF3D6" : "#F3FBF9", border: askBin ? "2px solid #D99A1C" : "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
       <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? " + (bins.length ? "Pick" : "Name") + " one so you can find them later." : "Put these in:"}</label>
+      {askBin && <div data-testid="bt-ask-any-place" style={{ fontSize: 13, color: "#6b4e00", margin: "-2px 0 8px" }}>(It can also be a room, a shelf or a closet.)</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
           <option value="">{bins.length || !binsLoaded ? "Not in a bin yet" : "No bins yet"}</option>
