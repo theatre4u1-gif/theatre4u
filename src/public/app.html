@@ -1006,6 +1006,16 @@ function capMessage(errMsg){
     ? "You've used all the bins on your plan. Upgrade in Account to add more bins."
     : "You've reached your plan's item limit. Upgrade in Account to add more items.";
 }
+function skipBinAsk(orgId, store){
+  var st = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if(!st || !orgId) return;
+  try { st.setItem("bt_bin_skip_" + orgId, "1"); } catch(e) {}
+}
+function binAskSkipped(orgId, store){
+  var st = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if(!st || !orgId) return false;
+  try { return st.getItem("bt_bin_skip_" + orgId) === "1"; } catch(e) { return false; }
+}
 // END_BIN_HELPERS
 
 // Load this household's bins (BinTrove). Bins made by older phone builds have no vertical,
@@ -1023,11 +1033,12 @@ function useBins(userId, enabled){
 }
 
 // "Which bin?" — BinTrove's bin chooser (replaces the free-text LocationPicker on home).
-function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", ask=false}){
+function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", ask=false, one=false}){
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const naming = adding || (ask && !bins.length); // nothing to pick from yet, so go straight to naming one
   const saveNew = async () => {
     if(!newName.trim() || saving) return;
     setSaving(true); setErr("");
@@ -1041,18 +1052,18 @@ function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", 
     }
   };
   return h("div",{className:"fg bin-picker","data-testid":ask?"bt-ask-bin":undefined,style:{background:ask?"#FFF3D6":"rgba(28,158,143,.08)",border:ask?"2px solid #D99A1C":"1px solid rgba(28,158,143,.35)",borderRadius:10,padding:"10px 12px",marginBottom:14}},
-    h("label",{className:"fl",htmlFor:"bt-which-bin",style:ask?{color:"#6b4e00"}:undefined},ask?"Which bin are these in? Pick one so you can find them later.":label),
-    h("select",{id:"bt-which-bin",className:"fs",value:binId||"",
+    h("label",{className:"fl",htmlFor:"bt-which-bin",style:ask?{color:"#6b4e00"}:undefined},ask?"Which bin "+(one?"is it":"are these")+" in? "+(bins.length?"Pick":"Name")+" one so you can find "+(one?"it":"them")+" later.":label),
+    !(ask && !bins.length) && h("select",{id:"bt-which-bin",className:"fs",value:binId||"",
       onChange:e=>{ const v=e.target.value; if(v==="__add__"){ setAdding(true); return; } setAdding(false); onChoose(bins.find(b=>String(b.id)===v)||null); }},
       h("option",{value:""},bins.length?"Not in a bin yet":"No bins yet"),
       bins.map(b=>h("option",{key:b.id,value:b.id},"📦 "+b.name+(b.code?" ("+b.code+")":""))),
       h("option",{value:"__add__"},"+ New bin…")
     ),
-    adding && h("div",{style:{display:"flex",gap:8,marginTop:8}},
-      h("input",{className:"fi",placeholder:"Bin name — e.g. Garage Shelf B",value:newName,autoFocus:true,style:{flex:1},
+    naming && h("div",{style:{display:"flex",gap:8,marginTop:8}},
+      h("input",{className:"fi","aria-label":"New bin name",placeholder:"Bin name — e.g. Garage Shelf B",value:newName,autoFocus:adding||one,style:{flex:1},
         onChange:e=>setNewName(e.target.value),onKeyDown:e=>{ if(e.key==="Enter"){ e.preventDefault(); saveNew(); } }}),
-      h("button",{className:"btn btn-gold",disabled:saving||!newName.trim(),onClick:saveNew},saving?"…":"Add"),
-      h("button",{className:"btn btn-ghost",onClick:()=>{ setAdding(false); setNewName(""); setErr(""); }},"✕")
+      h("button",{className:"btn btn-gold",disabled:saving||!newName.trim(),onClick:saveNew},saving?"…":one?"Save":"Add"),
+      adding && h("button",{className:"btn btn-ghost",onClick:()=>{ setAdding(false); setNewName(""); setErr(""); }},"✕")
     ),
     err && h("div",{style:{fontSize:12,color:"#b0493e",marginTop:6}},err),
     h("div",{style:{fontSize:11.5,color:ask?"#6b4e00":"var(--muted)",marginTop:6}},"Items in a bin show up when you scan that bin's label.")
@@ -1275,7 +1286,8 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
   const updBatch = (i,k,v) => setBatchItems(p=>p.map((r,idx)=>idx===i?{...r,[k]:v}:r));
   const keptBatch = batchItems.filter(r=>r.keep).length;
   // Things saved without a bin can't be found by bin later. Say so, but never block it.
-  const askBin = IS_BINTROVE && bins.length>0 && !curBin;
+  const askBin = IS_BINTROVE && binsLoaded && !curBin;
+  const [askOne, setAskOne] = useState(false); // one item about to be saved with no bin: ask once first
   const addBatch = async () => {
     if(addingBatch || !keptBatch) return;
     setAddingBatch(true);
@@ -1317,12 +1329,14 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
   const skipPhoto = () => setStep("details");
 
   // next=true (BinTrove "fill this bin"): keep the sheet open for the next item in the same bin.
-  const save = async (next) => {
+  // picked: the bin just chosen when asked for one while saving (state hasn't caught up yet).
+  const save = async (next, picked) => {
     if(!f.name.trim()) return;
+    if(next !== "nobin" && !picked && askBin && !binTouched.current && !binAskSkipped(userId)){ setAskOne(true); return; }
     setSaving(true);
     let row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
     if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical; // active department (RLS-checked)
-    if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; rememberBin(userId, curBin ? curBin.id : ""); }
+    if(IS_BINTROVE){ row = withBin(row, picked || curBin); row.vertical = "home"; rememberBin(userId, (picked || curBin || {}).id || ""); }
     const {data,error} = await SB.from("items").insert(row).select().single();
     setSaving(false);
     if(error && IS_BINTROVE){ alert(capMessage(error.message) || "Couldn't save that item — please try again."); return; }
@@ -1453,7 +1467,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
             CONDS.map(c=>h("button",{key:c,className:`cond-btn${f.condition===c?" on":""}`,onClick:()=>upd("condition",c)},c))
           )
         ),
-        IS_BINTROVE ? binPicker : h(LocationPicker,{value:f.location,onChange:v=>upd("location",v),userId}),
+        IS_BINTROVE && askOne && !curBin ? null : IS_BINTROVE ? binPicker : h(LocationPicker,{value:f.location,onChange:v=>upd("location",v),userId}),
         h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
           h("div",{className:"fg"},
             h("label",{className:"fl"},"Quantity"),
@@ -1470,7 +1484,11 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
           h("label",{className:"fl"},"Notes"),
           h("textarea",{className:"ft",value:f.notes,onChange:e=>upd("notes",e.target.value),placeholder:IS_BINTROVE?"Condition, serial number, where you bought it…":"Care instructions, production history…",rows:2})
         ),
-        h("button",{className:"btn btn-gold btn-full",onClick:()=>save(false),disabled:saving||!f.name.trim()},
+        askOne && !curBin && h("div",{ref:el=>{ if(el && !el.dataset.seen){ el.dataset.seen="1"; el.scrollIntoView({block:"center",behavior:"smooth"}); } }},
+          h(BinPicker,{bins,setBins,binId,onChoose:bin=>{ chooseBin(bin); if(bin) save(false, bin); },userId,ask:true,one:true}),
+          h("button",{className:"btn btn-ghost btn-full bt-skip-bin",onClick:()=>{ skipBinAsk(userId); save("nobin"); },disabled:saving||!f.name.trim()},saving?"Saving…":"Skip for now")
+        ),
+        !(askOne && !curBin) && h("button",{className:"btn btn-gold btn-full",onClick:()=>save(false),disabled:saving||!f.name.trim()},
           saving?"Saving…":h("span",{style:{display:"flex",alignItems:"center",gap:6,justifyContent:"center"}},Ic.check(18)," Add to Inventory")
         ),
         IS_BINTROVE && curBin ? h("button",{className:"btn btn-ghost btn-full bt-save-next",style:{marginTop:10},onClick:()=>save(true),disabled:saving||!f.name.trim()},
@@ -2107,8 +2125,8 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
         h("div",{style:{flex:1,fontSize:13}},h("b",null,selBin.name)," · ",filtered.length," item",filtered.length!==1?"s":""),
         h("button",{className:"btn btn-gold bt-fill-bin",style:{padding:"6px 12px",fontSize:13},onClick:()=>onAddItem(selBin)},"＋ Add items to this bin")
       ),
-      // Cat filter pills
-      h("div",{style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},
+      // Cat filter pills (BinTrove: only once there are enough things to be worth filtering)
+      !(IS_BINTROVE && items.length<5 && catF==="all") && h("div",{style:{display:"flex",gap:7,overflowX:"auto",paddingBottom:8}},
         h("button",{
           style:{flexShrink:0,padding:"5px 12px",borderRadius:20,border:"1.5px solid",fontFamily:"'DM Sans',sans-serif",fontSize:12,fontWeight:700,cursor:"pointer",
             background:catF==="all"?"var(--gold)":"var(--card)",color:catF==="all"?"#1a1000":"var(--muted)",borderColor:catF==="all"?"var(--gold)":"var(--border)"},

@@ -12,7 +12,7 @@ import { resizeImg, itemShareUrl, itemShareText, fmt$ } from "./helpers.js";
 import { CAT, CAT_GFX, MKT, customCatsFor, getCatsMerged, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { printHtml, shareImageDataUrl, IS_NATIVE_APP, nativeTakePhoto } from "./native.js";
-import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage } from "./bin-link.js";
+import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage, skipBinAsk, binAskSkipped } from "./bin-link.js";
 
 // Render a clean label (name, id, QR, location) to a PNG data URL — used in the
 // native app so Print/Save go through the OS share sheet instead of the browser.
@@ -307,6 +307,34 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       upd("location",data.name);
     }
     setQlocName("");setQlocCode("");setQloc(false);
+  };
+
+  // BinTrove: things saved without a bin can't be found by bin later, so ask once, at the moment of
+  // saving. Never asked when someone chose "Not in a bin yet" themselves, or skipped it before.
+  const[binAsk,setBinAsk]=useState(null); // null = not asking, else {id, name}: a bin picked, or a new one's name
+  const needsBin=()=>IS_BINTROVE&&!item&&!f.location_id&&!binTouched.current&&!binAskSkipped(userId);
+  const saveItem=async form=>{
+    setSvng(true);
+    try{ if(IS_BINTROVE&&!item) rememberBin(userId,form.location_id); await onSave(form); }
+    finally{ setSvng(false); }
+  };
+  const saveInBin=async()=>{
+    if(svng) return;
+    const name=binAsk.name.trim();
+    let bin=storLocs.find(l=>String(l.id)===String(binAsk.id))||null;
+    if(!bin){
+      if(!name) return;
+      setSvng(true);
+      const{data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical,name}).select("id,name,code").single();
+      setSvng(false);
+      if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return; }
+      bin=data; setStorLocs(p=>[...p,data]);
+    }
+    // Keep the choice in the form too, so if the item doesn't save, trying again won't make the bin twice.
+    binTouched.current=true;
+    const form=withBin(f,bin);
+    setF(form); setBinAsk(null);
+    await saveItem(form);
   };
 
   const addFundSource = async()=>{
@@ -611,15 +639,35 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       </div>)}
       </>)}
 
+    {binAsk&&(
+      <div ref={el=>{ if(el&&!el.dataset.seen){ el.dataset.seen="1"; el.scrollIntoView({block:"center",behavior:"smooth"}); } }} data-testid="bt-ask-bin" role="group" aria-label="Which bin is it in?"
+        style={{gridColumn:"1/-1",marginTop:20,background:"#FFF3D6",border:"2px solid #D99A1C",borderRadius:12,padding:"14px 16px"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#0A5450",marginBottom:3}}>Which bin is it in?</div>
+        <div style={{fontSize:13,color:"#6b4e00",marginBottom:10,lineHeight:1.45}}>{storLocs.length?"Pick one so you can find it later.":"Name the box, shelf or drawer it lives in, so you can find it later."}</div>
+        {storLocs.length>0&&(
+          <select data-testid="bt-ask-bin-pick" aria-label="Pick a bin" className="fs" style={{marginBottom:8}} value={binAsk.id} onChange={e=>setBinAsk({id:e.target.value,name:""})}>
+            <option value="">Pick a bin…</option>
+            {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
+          </select>
+        )}
+        <input data-testid="bt-ask-bin-name" aria-label="New bin name" className="fi" autoFocus={!storLocs.length} placeholder={storLocs.length?"Or name a new bin":"e.g. "+EX_LOC}
+          value={binAsk.name} onChange={e=>setBinAsk({id:"",name:e.target.value})} onKeyDown={e=>{ if(e.key==="Enter"){ e.preventDefault(); saveInBin(); } }}/>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:12}}>
+          <button type="button" data-testid="bt-ask-bin-save" className="btn btn-g" disabled={svng||(!binAsk.id&&!binAsk.name.trim())} style={{opacity:svng||(!binAsk.id&&!binAsk.name.trim())?.45:1}} onClick={saveInBin}>{svng?"Saving…":"Save in this bin"}</button>
+          <button type="button" data-testid="bt-ask-bin-skip" className="btn btn-o" disabled={svng} onClick={()=>{ skipBinAsk(userId); setBinAsk(null); saveItem(f); }}>Skip for now</button>
+        </div>
+      </div>
+    )}
+
     {/* Save / Cancel — always visible at bottom of form */}
     {/* Buttons wrap on phones: BinTrove's three on one line made the whole form wider than the window. */}
-    <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end",gridColumn:IS_BINTROVE?"1/-1":undefined,
+    {!binAsk&&<div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end",gridColumn:IS_BINTROVE?"1/-1":undefined,
       marginTop:20,paddingTop:16,borderTop:"1px solid var(--border)"}}>
       <button type="button" className="btn btn-o" onClick={onCancel}>Cancel</button>
       <button type="button" className="btn btn-g"
         disabled={!f.name.trim()||upl||svng}
         style={{opacity:!f.name.trim()||upl||svng?0.45:1}}
-        onClick={async()=>{if(!f.name.trim()||svng)return;setSvng(true);try{if(IS_BINTROVE&&!item)rememberBin(userId,f.location_id);await onSave(f);}finally{setSvng(false);}}}>
+        onClick={async()=>{if(!f.name.trim()||svng)return;if(needsBin()){setBinAsk({id:"",name:qlocName});return;}await saveItem(f);}}>
         {upl?"Uploading…":svng?"Saving…":item?"Save Changes":"Add Item"}
       </button>
       {IS_BINTROVE && !item && onSaveNext && f.location_id && (
@@ -630,7 +678,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           Add &amp; next item in this bin
         </button>
       )}
-    </div>
+    </div>}
 
     </div>
   );

@@ -34,6 +34,19 @@ export function pickDefaultBin(bins, presetId, rememberedId) {
   return "";
 }
 
+// Someone who chose "Skip for now" isn't asked for a bin again on this device.
+const skipKey = (orgId) => "bt_bin_skip_" + (orgId || "");
+export function skipBinAsk(orgId, store) {
+  const s = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!s || !orgId) return;
+  try { s.setItem(skipKey(orgId), "1"); } catch (e) { /* private mode etc. */ }
+}
+export function binAskSkipped(orgId, store) {
+  const s = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!s || !orgId) return false;
+  try { return s.getItem(skipKey(orgId)) === "1"; } catch (e) { return false; }
+}
+
 // Apply a bin choice to an item row: sets location_id and mirrors the bin name into location.
 // Choosing "no bin" clears location_id and, if the text still named the old bin, the text too.
 export function withBin(row, bin, prevBin) {
