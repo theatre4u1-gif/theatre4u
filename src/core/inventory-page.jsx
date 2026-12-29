@@ -79,6 +79,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   // tell that a save or a search had worked. Say what was saved, and bring the result into view.
   const [savedMsg,setSavedMsg]=useState(null);  // {text}; a new object each time, so saving the same thing twice shows twice
   const savedRef=useRef(null), searchRef=useRef(null);
+  const [naming,setNaming]=useState(false); // typing a bin name in that message: it must not fade away meanwhile
   const showSaved=(count,name,bin,ids=[],mixed=false)=>{
     if(!IS_BINTROVE || !count) return;
     const what=count===1&&name?`"${name}"`:`${count} item${count!==1?"s":""}`;
@@ -90,9 +91,14 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   useEffect(()=>{
     if(!savedMsg) return;
     const show=setTimeout(()=>savedRef.current?.scrollIntoView({behavior:"smooth",block:selectMode?"center":"start"}),50);
-    const hide=setTimeout(()=>setSavedMsg(null),savedMsg.ids?.length?30000:12000); // longer when there is something to undo
-    return()=>{ clearTimeout(show); clearTimeout(hide); };
+    return()=>clearTimeout(show);
   },[savedMsg]);
+  useEffect(()=>{
+    if(!savedMsg||naming) return;
+    const hide=setTimeout(()=>setSavedMsg(null),savedMsg.ids?.length?30000:12000); // longer when there is something to undo
+    return()=>clearTimeout(hide);
+  },[savedMsg,naming]);
+  useEffect(()=>setNaming(false),[savedMsg]);
 
   // ── Storage location deep link — filter items when QR scanned ────────────────
   const [locFilter,     setLocFilter]     = useState(deepLinkLocationId || "all");
@@ -166,6 +172,9 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const[tagF,setTagF]=useState(()=>new Set()); // active tag filters (item must have ALL selected)
   const toggleTag=(t)=>setTagF(prev=>{const n=new Set(prev);n.has(t)?n.delete(t):n.add(t);return n;});
   const[showF,setShowF]=useState(false);
+  const[moreTools,setMoreTools]=useState(false);
+  // Anything already in use (the table view, a filter, a different order) keeps its button in sight.
+  const simple=IS_BINTROVE&&items.length<5&&!moreTools&&view!=="table"&&!showF&&catF==="all"&&condF==="all"&&availF==="all"&&sortBy==="newest";
   const[modal,setModal]=useState(null);const[active,setActive]=useState(null);
   // BinTrove "fill this bin": the bin new items go into, and a key that remounts a fresh form
   // after "Add & next item in this bin". Cleared whenever the Add form closes.
@@ -252,13 +261,14 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const itemsWord = n => n + " item" + (n!==1?"s":"");
   const inChunks = ids => Array.from({length:Math.ceil(ids.length/100)},(_,i)=>ids.slice(i*100,i*100+100)); // keeps web addresses short
   const [homeBins,setHomeBins]=useState([]);
+  const [binsKnown,setBinsKnown]=useState(false); // so "you have no bins" is never said before they've loaded
   const [busy,setBusy]=useState(false);
   const [confirmMany,setConfirmMany]=useState(null); // ids waiting for "Delete"
   const askingBin=IS_BINTROVE&&(!!savedMsg?.noBin||selectMode);
   useEffect(()=>{
     if(!askingBin||!userId) return;
     let live=true;
-    SB.from("storage_locations").select("id,name,code").eq("org_id",userId).order("name").then(({data})=>{ if(live) setHomeBins(data||[]); });
+    SB.from("storage_locations").select("id,name,code").eq("org_id",userId).order("name").then(({data})=>{ if(live&&data){ setHomeBins(data); setBinsKnown(true); } });
     return ()=>{ live=false; };
   },[askingBin,userId]);
   // Returns the ids the database says it removed, so the page never claims more than happened.
@@ -287,8 +297,16 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     else alert(gone.length?(ids.length-gone.length)+" couldn't be deleted. Please try again.":"Nothing was deleted. Please try again.");
   };
   // A bin needs its id as well as its name: scanning the bin's label looks things up by id.
-  const putInBin = async (ids, binId) => {
-    const bin=homeBins.find(b=>String(b.id)===String(binId)); if(!bin||!ids.length) return false;
+  const makeBin = async (name) => {
+    setBusy(true);
+    const {data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical:vVertical,name}).select("id,name,code").single();
+    setBusy(false);
+    if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return null; }
+    setHomeBins(p=>[...p,data]); rememberBin(userId,data.id);
+    return data;
+  };
+  const putInBin = async (ids, binOrId) => { // a bin just made isn't in homeBins yet, so it can be passed whole
+    const bin=binOrId?.id?binOrId:homeBins.find(b=>String(b.id)===String(binOrId)); if(!bin||!ids.length) return false;
     setBusy(true);
     const put={location_id:bin.id,location:bin.name||""}, done=[];
     for(const part of inChunks(ids)){
@@ -680,22 +698,23 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             <button onClick={()=>setScanMsg("")} style={{background:"none",border:"none",color:"inherit",cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 4px"}}>×</button>
           </div>
         )}
+        {/* BinTrove: with only a few things to look at, show search, Items/Bins and Add. The rest is one tap away. */}
         <div ref={searchRef} style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:14,alignItems:"center",scrollMarginTop:10}}>
           <div className="srch">{Ic.search}<input aria-label="Search inventory" value={search} onChange={e=>setSrch(e.target.value)} placeholder="Search items, tags, location…"/></div>
-          <button className="ico-btn" aria-label="Filters" style={showF?{borderColor:"var(--gold)",color:"var(--cog)"}:{}} onClick={()=>setShowF(!showF)}>{Ic.filter}</button>
-          <div className="vtog"><button className={view==="grid"?"on":""} onClick={()=>setView("grid")}>Grid</button><button className={view==="table"?"on":""} onClick={()=>setView("table")}>Table</button><button className={view==="locations"?"on":""} onClick={()=>setView("locations")}>📦 {IS_BINTROVE?"Bins":"Locations"}</button></div>
+          {!simple&&<button className="ico-btn" aria-label="Filters" style={showF?{borderColor:"var(--gold)",color:"var(--cog)"}:{}} onClick={()=>setShowF(!showF)}>{Ic.filter}</button>}
+          <div className="vtog"><button className={view==="grid"?"on":""} onClick={()=>setView("grid")}>{simple?"Items":"Grid"}</button>{!simple&&<button className={view==="table"?"on":""} onClick={()=>setView("table")}>Table</button>}<button className={view==="locations"?"on":""} onClick={()=>setView("locations")}>📦 {IS_BINTROVE?"Bins":"Locations"}</button></div>
           {multiV&&view!=="locations"&&<select value={deptF} onChange={e=>setDeptF(e.target.value)} title="Filter by department" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
             <option value="all">All departments</option>
             {deptList.map(v=><option key={v} value={v}>{vIconOf(v)} {vLabelOf(v)}</option>)}
           </select>}
-          {view!=="locations"&&<select value={sortBy} onChange={e=>setSortBy(e.target.value)} title="Sort items" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
+          {!simple&&view!=="locations"&&<select value={sortBy} onChange={e=>setSortBy(e.target.value)} title="Sort items" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
             <option value="newest">Sort: Newest</option>
             <option value="number">Sort: Item #</option>
             <option value="name">Sort: Name</option>
             <option value="location">Sort: Location</option>
             {multiV&&<option value="department">Sort: Department</option>}
           </select>}
-          {canEdit&&<button
+          {canEdit&&(!simple||selectMode)&&<button
             onClick={()=>{ setSelectMode(m=>!m); setSelected(new Set()); setBulkField(""); setBulkValue(""); setBulkMsg(""); }}
             style={{padding:"6px 13px",borderRadius:7,border:"1.5px solid",fontSize:13,fontWeight:700,
               cursor:"pointer",fontFamily:"inherit",transition:"all .15s",
@@ -705,11 +724,12 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             {selectMode ? ("✓ Selecting "+(selected.size>0?"("+selected.size+")":"")) : "☐ Select"}
           </button>}
           <div style={{marginLeft:"auto",display:"flex",gap:7}}>
-            <button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={printingQR}
+            {simple&&items.length>0&&<button data-testid="bt-more-tools" className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} onClick={()=>setMoreTools(true)}>More</button>}
+            {!simple&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={printingQR}
               onClick={printQRFiltered} title="Print QR labels for visible items">
               {printingQR ? "Generating…" : ("🖨 Print QR" + (rows.length ? " ("+rows.length+")" : ""))}
-            </button>
-            {IS_BINTROVE&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={exportingPDF}
+            </button>}
+            {IS_BINTROVE&&!simple&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={exportingPDF}
               onClick={exportInventoryPDF} title="Export a home-inventory PDF (for insurance, moving, or your records)">
               {exportingPDF ? "Preparing…" : "📄 Export PDF"}
             </button>}
@@ -976,13 +996,15 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
               {homeBins.map(b=><option key={b.id} value={b.id}>📦 {b.name}</option>)}
             </select>
           )}
+          {savedMsg.noBin&&savedMsg.ids?.length>0&&binsKnown&&!homeBins.length&&!naming&&<button data-testid="bt-saved-newbin" className="btn btn-g btn-sm" disabled={busy} onClick={()=>setNaming(true)}>Put in a bin</button>}
+          {naming&&<NameBin busy={busy} cta="Save in this bin" onName={async name=>{ const made=await makeBin(name); if(!made) return; const bin=await putInBin(savedMsg.ids,made); if(bin) setSavedMsg(m=>m&&({...m,text:`Saved ${m.what} in ${bin.name}.`,noBin:false})); else setNaming(false); }}/>}
           {savedMsg.ids?.length>0&&canDelete&&<button data-testid="bt-undo" className="btn btn-o btn-sm" disabled={busy} onClick={undoSaved}>Undo</button>}
           <button onClick={()=>setSavedMsg(null)} aria-label="Dismiss" style={{background:"none",border:"none",color:"inherit",cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 4px"}}>×</button>
         </div>}
         <div style={{fontSize:13,fontWeight:700,color:"var(--faint)",marginBottom:12}}>{total.toLocaleString()} item{total!==1?"s":""}{fetchErr?" · couldn't load: "+fetchErr:""}
           {unfiled>0&&view!=="locations"&&locFilter==="all"&&<button data-testid="bt-unfiled" onClick={()=>{ setNoBinF(v=>!v); setSelectMode(!noBinF&&canEdit); setSelected(new Set()); if(!noBinF){ setBulkField("location"); setBulkValue(""); } }}
             style={{background:"none",border:"none",padding:"4px 0 4px 10px",color:"#0A5450",fontWeight:700,fontSize:13,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>{noBinF?"Show everything":unfiled+" not in a bin. Fix"}</button>}
-          {noBinF&&<div style={{fontWeight:600,marginTop:4}}>{homeBins.length?"Tap the things that go together, then pick their bin above.":"Add a bin first, then come back to put these in it."}</div>}</div>
+          {noBinF&&<div style={{fontWeight:600,marginTop:4}}>{homeBins.length||!binsKnown?"Tap the things that go together, then pick their bin above.":<>Name your first bin, then tap what goes in it.<NameBin busy={busy} cta="Add bin" onName={makeBin}/></>}</div>}</div>
         {view==="grid"&&(loadingRows
           ?<div className="empty"><div className="empty-ico">⏳</div><h3>Loading…</h3></div>
           :rows.length===0
@@ -1155,16 +1177,30 @@ function cropToFile(srcUrl, box) {
   });
 }
 
+// BinTrove: name a new bin right where it's needed.
+function NameBin({ busy, cta, onName }) {
+  const [name, setName] = useState("");
+  const go = () => { if (name.trim() && !busy) onName(name.trim()); };
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, flex: "1 1 100%", marginTop: 6 }}>
+      <input data-testid="bt-name-bin" aria-label="New bin name" className="fi" autoFocus style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Garage Shelf A" value={name}
+        onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} />
+      <button data-testid="bt-name-bin-save" className="btn btn-g btn-sm" disabled={busy || !name.trim()} onClick={go}>{busy ? "Saving…" : cta}</button>
+    </div>
+  );
+}
+
 function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClose, onAdd, onDone, presetBinId = null }) {
   const [step, setStep] = useState("photo");   // photo | loading | review
   // BinTrove: every item found in the photo goes into one bin (usually the bin being photographed).
   const [bins, setBins] = useState([]);
   const [binId, setBinId] = useState("");
+  const [binsLoaded, setBinsLoaded] = useState(false);
   useEffect(() => {
     if (!IS_BINTROVE || !userId) return;
     let live = true;
     SB.from("storage_locations").select("id,name,code").eq("org_id", userId).eq("vertical", vertical).order("name")
-      .then(({ data }) => { if (!live) return; const list = data || []; setBins(list); setBinId(pickDefaultBin(list, presetBinId, recallBin(userId))); });
+      .then(({ data }) => { if (!live || !data) return; setBins(data); setBinsLoaded(true); setBinId(pickDefaultBin(data, presetBinId, recallBin(userId))); });
     return () => { live = false; };
   }, [userId, vertical, presetBinId]);
   // New households have no bins yet, so a bin can be made right here.
@@ -1226,20 +1262,22 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   };
 
   // Things saved without a bin can't be found by bin later. Say so where it's decided, but never block it.
-  const askBin = IS_BINTROVE && step === "review" && bins.length > 0 && !binId && !(newBin || "").trim();
+  const askBin = IS_BINTROVE && step === "review" && binsLoaded && !binId && !(newBin || "").trim();
+  // A new household has nothing to pick from, so the box for naming a bin is already open.
+  useEffect(() => { if (IS_BINTROVE && step === "review" && binsLoaded && !bins.length) setNewBin(n => n === null ? "" : n); }, [step, binsLoaded, bins.length]);
   const binPicker = IS_BINTROVE ? (
     <div data-testid={askBin ? "bt-ask-bin" : undefined} style={{ background: askBin ? "#FFF3D6" : "#F3FBF9", border: askBin ? "2px solid #D99A1C" : "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
-      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? Pick one so you can find them later." : "Put these in:"}</label>
+      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? " + (bins.length ? "Pick" : "Name") + " one so you can find them later." : "Put these in:"}</label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
-          <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
+          <option value="">{bins.length || !binsLoaded ? "Not in a bin yet" : "No bins yet"}</option>
           {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
         </select>
         {newBin === null && <button type="button" className="btn btn-o btn-sm" data-testid="bt-batch-newbin" onClick={() => setNewBin("")}>+ New bin</button>}
       </div>
       {newBin !== null && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-          <input className="fi" aria-label="New bin name" autoFocus style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Tree" value={newBin}
+          <input className="fi" aria-label="New bin name" autoFocus={step !== "review" || bins.length > 0} style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Tree" value={newBin}
             onChange={e => setNewBin(e.target.value)} onKeyDown={e => { if (e.key === "Enter") createBin(); }} />
           <button type="button" className="btn btn-g btn-sm" onClick={createBin} disabled={!newBin.trim() || savingBin}>{savingBin ? "Saving…" : "Add bin"}</button>
           <button type="button" className="btn btn-o btn-sm" onClick={() => setNewBin(null)}>Cancel</button>
