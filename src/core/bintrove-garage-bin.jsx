@@ -2,7 +2,7 @@
 // Nothing here sells, lists or charges. Answers are kept in feature_interest, once per home, so the count is
 // homes and not taps. If that table isn't there or can't be read, the card stays hidden. The phone page has
 // its own copy in src/public/app.html: keep the words the same.
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { SB } from "./supabase.js";
 import { readInterest, saveInterest } from "./bintrove-interest.js";
 
@@ -10,6 +10,8 @@ const GARAGE_MIN_ITEMS = 3; // the same point where the getting-started steps go
 
 export function GarageBinCard({ orgId, itemCount, guest }) {
   const [state, setState] = useState("hidden"); // hidden | ask | saving | thanks | failed
+  const [unseen, setUnseen] = useState(false);
+  const box = useRef(null);
   const ready = !!orgId && !guest && itemCount >= GARAGE_MIN_ITEMS;
 
   useEffect(() => {
@@ -19,10 +21,21 @@ export function GarageBinCard({ orgId, itemCount, guest }) {
     readInterest(SB, orgId).then((had) => {
       if (!live || !had || had.includes("want") || had.includes("no")) return;
       setState("ask");
-      if (!had.includes("seen")) saveInterest(SB, orgId, "seen");
+      setUnseen(!had.includes("seen"));
     });
     return () => { live = false; };
   }, [orgId, ready]);
+
+  // On a phone the card starts below the screen, so "seen" waits until half of it has really been on screen.
+  const showing = state !== "hidden";
+  useEffect(() => {
+    if (!showing || !unseen || !box.current || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { io.disconnect(); setUnseen(false); saveInterest(SB, orgId, "seen"); }
+    }, { threshold: 0.5 });
+    io.observe(box.current);
+    return () => io.disconnect();
+  }, [showing, unseen, orgId]);
 
   const answer = async (a) => {
     setState("saving");
@@ -33,7 +46,7 @@ export function GarageBinCard({ orgId, itemCount, guest }) {
   if (!ready || state === "hidden") return null;
   const busy = state === "saving";
   return (
-    <div data-testid="bt-garage" style={{ background: "#FBF4E6", border: "1px solid #ecdcb6", borderRadius: 16, padding: "16px 18px", marginBottom: 22, color: "#163230" }}>
+    <div ref={box} data-testid="bt-garage" style={{ background: "#FBF4E6", border: "1px solid #ecdcb6", borderRadius: 16, padding: "16px 18px", marginBottom: 22, color: "#163230" }}>
       {state === "thanks" ? (
         <div role="status" style={{ fontSize: 14.5, fontWeight: 700 }}>Thanks! We counted your vote. If we build it, you'll see it here.</div>
       ) : (<>

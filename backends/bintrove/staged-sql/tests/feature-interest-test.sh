@@ -26,6 +26,7 @@ SQL
 run -f $F; run -f $F 2>/dev/null
 is "owner's answer is saved" "$(say 1 1 seen)/$(say 1 1 want)" OK/OK
 is "a second tap adds nothing" "$(say 1 1 want)" REFUSED
+is "yes then no: the first answer stands" "$(say 1 1 no)" REFUSED
 is "can't answer for another home" "$(say 1 2 want)" REFUSED
 is "other answers and features are refused" "$(say 2 2 maybe)/$(say 2 2 want other)" REFUSED/REFUSED
 is "can't backdate" "$(as 2 "insert into feature_interest(org_id,feature,answer,created_at) values('$(u 2)','garage_sale_bin','want','2020-01-01')")" REFUSED

@@ -17,6 +17,8 @@ create table if not exists public.feature_interest (
   created_at timestamptz not null default now(),
   primary key (org_id, feature, answer)
 );
+-- One yes or no per home: with two devices, the first answer stands.
+create unique index if not exists feature_interest_one_answer on public.feature_interest(org_id, feature) where answer in ('want', 'no');
 alter table public.feature_interest enable row level security;
 revoke all on public.feature_interest from public, anon, authenticated;
 grant select on public.feature_interest to authenticated;

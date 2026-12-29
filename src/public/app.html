@@ -1672,6 +1672,8 @@ const POINTS_FREE_MONTH = 1500;
 // BinTrove: would the owner use a Garage Sale Bin? Same words and rules as src/core/bintrove-garage-bin.jsx.
 function GarageBinCard({orgId, itemCount, guest}) {
   const [state,setState]=useState("hidden"); // hidden | ask | saving | thanks | failed
+  const [unseen,setUnseen]=useState(false);
+  const box=useRef(null);
   const ready = IS_BINTROVE && !!orgId && !guest && itemCount>=3;
   const put = async (answer)=>{ try{ const {error}=await SB.from("feature_interest").insert({org_id:orgId,feature:"garage_sale_bin",answer}); return !error||error.code==="23505"; }catch(e){ return false; } };
   useEffect(()=>{
@@ -1685,15 +1687,23 @@ function GarageBinCard({orgId, itemCount, guest}) {
         const had=data.map(r=>r.answer);
         if(had.includes("want")||had.includes("no")) return;
         setState("ask");
-        if(!had.includes("seen")) put("seen");
+        setUnseen(!had.includes("seen"));
       }catch(e){ /* stays hidden */ }
     })();
     return ()=>{ live=false; };
   },[orgId,ready]);
+  // "seen" waits until half the card has really been on screen
+  const showing = state!=="hidden";
+  useEffect(()=>{
+    if(!showing||!unseen||!box.current||typeof IntersectionObserver==="undefined") return;
+    const io=new IntersectionObserver(es=>{ if(es.some(e=>e.isIntersecting)){ io.disconnect(); setUnseen(false); put("seen"); } },{threshold:0.5});
+    io.observe(box.current);
+    return ()=>io.disconnect();
+  },[showing,unseen,orgId]);
   const answer = async (a)=>{ setState("saving"); const ok=await put(a); setState(!ok?"failed":a==="want"?"thanks":"hidden"); };
   if(!ready||state==="hidden") return null;
   const busy=state==="saving";
-  return h("div",{"data-testid":"bt-garage",style:{background:"#FBF4E6",border:"1px solid #ecdcb6",borderRadius:14,padding:"14px 16px",margin:"0 16px 16px",color:"#163230"}},
+  return h("div",{ref:box,"data-testid":"bt-garage",style:{background:"#FBF4E6",border:"1px solid #ecdcb6",borderRadius:14,padding:"14px 16px",margin:"0 16px 16px",color:"#163230"}},
     state==="thanks"
       ? h("div",{role:"status",style:{fontSize:14.5,fontWeight:700}},"Thanks! We counted your vote. If we build it, you'll see it here.")
       : h("div",null,

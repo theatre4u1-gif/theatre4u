@@ -1,5 +1,5 @@
 -- Read-only. How many homes saw the Garage Sale Bin card, and what they said. Leaves out our own accounts
--- and the paid testers (Userbrain). A home that answered but whose "seen" didn't save still counts as shown.
+-- and the paid testers (Userbrain). "Saw" means at least half the card came on screen. A home that answered but whose "seen" didn't save still counts as shown.
 select count(distinct f.org_id)                                   as homes_shown,
        count(distinct f.org_id) filter (where f.answer = 'want')  as want_it,
        count(distinct f.org_id) filter (where f.answer = 'no')    as no_thanks

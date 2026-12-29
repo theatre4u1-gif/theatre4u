@@ -174,7 +174,9 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     const card = (t) => t.page.getByTestId("bt-garage"), settle = (t) => t.page.waitForTimeout(1200), G = { url, size };
     const said = (t) => t.log.interest.map((x) => x.answer).join();
     run(`BinTrove · garage sale bin · ${label} · yes`, { ...G, items: 4 }, async (t, ok) => {
-      await card(t).waitFor(); await card(t).scrollIntoViewIfNeeded(); await settle(t); await t.shot("garage-ask-" + (url === "/" ? size[0] : "app"));
+      await card(t).waitFor();
+      if (url === "/" && size !== COMPUTER) { await settle(t); ok(!t.log.interest.length, "below the screen doesn't count as seen", t.log.interest); }
+      await card(t).scrollIntoViewIfNeeded(); await settle(t); await t.shot("garage-ask-" + (url === "/" ? size[0] : "app"));
       ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "nothing runs off the side");
       t.log.interestFails = 1; await card(t).getByRole("button", { name: "Yes, I want it" }).click();
       ok(await t.onScreen("That didn't save. Please try again."), "a failed save is not called counted");
