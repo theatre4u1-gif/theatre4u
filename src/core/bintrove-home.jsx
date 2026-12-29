@@ -5,6 +5,7 @@ import { SB } from "./supabase.js";
 import { getCat } from "../lib/verticals.js";
 import { itemCat } from "./inventory.js";
 import { BINTROVE_PLANS_DEF } from "./plans.js";
+import { GarageBinCard } from "./bintrove-garage-bin.jsx";
 
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7", MUT = "#5d706d";
 
@@ -160,6 +161,8 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd, openAddBin
           {shareMsg && <div style={{ marginTop: 8, fontSize: 12.5, color: TEAL, fontWeight: 600 }}>{shareMsg}</div>}
         </div>
       )}
+
+      <GarageBinCard orgId={orgId} itemCount={itemCount} guest={guest} />
 
       {/* Recent */}
       <div style={card}>
