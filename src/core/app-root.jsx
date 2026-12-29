@@ -9,7 +9,7 @@ import { EM } from "./messages.js";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey, getRefCode, isDemoMode, fmt$, parseCSV, autoMatch, postShareText, resizeImg, fbShare, getPointsName, itemShareUrl, itemShareText, CSV_FIELDS, uid } from "./helpers.js";
 import { AuthOverlay, GoogleProfileSetup } from "./auth.jsx";
-import { STRIPE_LINKS, stripeLink, PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
+import { STRIPE_LINKS, stripeLink, PLANS_DEF, BINTROVE_PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
 import { UpgradePrompt, UpgradePlans } from "./billing.jsx";
 import { CAT_GFX, CATS, CAT, CAT_MAP, CONDS, SIZES, AVAIL, MKT, setCustomCats, customCatsFor, getCatsMerged, setOrgLabels, vLabelOf, vIconOf, catLabelOf } from "./inventory.js";
 import { AdminHub, DistrictDashboard, SchoolCoordinatorDashboard } from "./admin.jsx";
@@ -1117,7 +1117,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 <div style={{marginTop:8,display:"flex",alignItems:"center",gap:6}}>
                   {/* In a home someone shares with me, its plan isn't mine to see or change. */}
                   <span style={{display:IS_BINTROVE&&org?._isMember?"none":undefined,padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
-                    {plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
+                    {IS_BINTROVE?(BINTROVE_PLANS_DEF[org?.home_plan]||BINTROVE_PLANS_DEF.free).label+" Plan":plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
                   </span>
                   {IS_ARTSTRACKER && org?.vertical && (
                     <span style={{padding:"2px 8px",background:"rgba(212,168,67,.15)",color:"var(--goldink)",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1,display:"inline-flex",alignItems:"center",gap:4}}>
@@ -1242,7 +1242,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                       ❓ Help & Tutorials
                     </a>
                   )}
-                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&org?._isMember)&&(
+                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&(org?._isMember||org?.home_plan==="home_plus"))&&(
                     <button className="btn btn-sm btn-full" style={{background:"linear-gradient(135deg,var(--gold),var(--amber))",border:"none",color:"#1a0f00",fontSize:13,fontWeight:800,padding:"9px 12px",letterSpacing:.2}} onClick={()=>nav(IS_BINTROVE?"profile":"settings")}>
                       ⭐ Upgrade Plan
                     </button>

@@ -26,9 +26,10 @@ const ALERTS_TO = "theatre4u1@gmail.com"; // where signup-notify sends its alert
 const MAX_PER_RUN = 20;
 const BUCKETS = ["item-photos", "room-photos"];
 const COLS = "id,owner_id,kind,name,email,home_plan,account_status,deleted_at,deletion_scheduled_at,stripe_customer_id,stripe_subscription_id";
-// The three yearly plans (same ids as PRICE_TO_HOME in stripe-webhook). The Stripe account also
+// The monthly and yearly plans (same ids as PRICE_TO_HOME in stripe-webhook). The Stripe account also
 // holds school subscriptions, so a subscription found through the customer must match one of these.
-const BINTROVE_PRICES = ["price_1UPn5uBRkceXoRsJ1KDkvxb9", "price_1UPn6fBRkceXoRsJCKN8IGLT", "price_1UPn6UBRkceXoRsJTZUcCOOg"];
+const BINTROVE_PRICES = ["price_1UPn5uBRkceXoRsJ1KDkvxb9", "price_1UPn6fBRkceXoRsJCKN8IGLT", "price_1UPn6UBRkceXoRsJTZUcCOOg",
+  "price_1Us4raBRkceXoRsJBdDiCYMs", "price_1Us4raBRkceXoRsJmFgiGE7T", "price_1Us4rbBRkceXoRsJb9hkblu7"];
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -142,7 +143,7 @@ async function closeHome(home: Home, userEmail: string | undefined) {
   await email(userEmail, "Your BinTrove account is closed",
     `<p>Your BinTrove account is closed.</p>
      <p>Your bins, items and photos will be permanently removed on <strong>${when}</strong>. If you change your mind before then, sign in at <a href="https://bintrove.com">bintrove.com</a> and choose <strong>Reopen my account</strong>.</p>
-     ${canceled ? "<p>Your yearly plan is canceled and won't renew.</p>" : ""}
+     ${canceled ? "<p>Your paid plan is canceled and won't renew.</p>" : ""}
      <p>If you didn't do this, reply to this email right away.</p><p>Bob, BinTrove</p>`);
   await email(ALERTS_TO, "BinTrove account closed", `<p>${esc(home.name || "A home")} (${esc(userEmail)}) closed their account. Plan: ${esc(home.home_plan || "free")}. It will be removed on ${when} unless they reopen it.</p>`);
   console.log("close-home closed", home.id, "canceled", canceled);

@@ -23,7 +23,7 @@ async function ask(body) {
   } catch (e) { return { ok: false, message: HELP }; }
 }
 
-// A yearly plan is canceled on closing; a Move pass isn't a subscription.
+// A paid plan is canceled on closing; a Move pass isn't a subscription.
 export function CloseAccount({ plan, onSignOut }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
@@ -57,7 +57,7 @@ export function CloseAccount({ plan, onSignOut }) {
         <li>Your bins, items and photos are hidden now and permanently removed in 29 days.</li>
         <li>You can sign in and reopen your account before then.</li>
         <li>Anyone you share your home with loses access, you leave homes shared with you, and public bin links stop working.</li>
-        {["starter", "home", "home_plus"].includes(plan) && <li><b>Your yearly plan is canceled today, and you lose the time left on it.</b> Reopening doesn't bring it back. If you bought it in the last 30 days, email hello@bintrove.com first to ask for a refund.</li>}
+        {["starter", "home", "home_plus"].includes(plan) && <li><b>Your paid plan is canceled today, and you lose the time left on it.</b> Reopening doesn't bring it back. If you bought a yearly plan in the last 30 days, email hello@bintrove.com first to ask for a refund.</li>}
       </ul>
       <div style={{ fontSize: 13, color: MUT, marginBottom: 12 }}>Want a copy of your list? Tap Export PDF in My Bins first.</div>
       <label htmlFor="bt-close-confirm" style={{ display: "block", fontSize: 13, fontWeight: 700, color: INK, marginBottom: 6 }}>Type CLOSE to confirm</label>

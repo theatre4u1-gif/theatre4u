@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { PLANS_DEF, STRIPE_LINKS, stripeLink } from "./plans.js";
+import { readFileSync } from "node:fs";
+import { PLANS_DEF, STRIPE_LINKS, stripeLink, BINTROVE_PLANS_DEF, BINTROVE_PRICE_IDS, BINTROVE_LINKS } from "./plans.js";
 
 describe("plan gates", () => {
   it("Free is capped at 25 items", () => {
@@ -38,6 +39,32 @@ describe("current prices — guard against accidental changes (see Pricing-and-B
     expect(PLANS_DEF.at_district_s.monthlyPrice).toBe(199);
     expect(PLANS_DEF.at_district_m.monthlyPrice).toBe(399);
     expect(PLANS_DEF.at_district_l.monthlyPrice).toBe(699);
+  });
+});
+
+describe("BinTrove prices", () => {
+  const paid = ["starter", "home", "home_plus"];
+  it("are $3/$24, $7/$59 and $10/$89, and Move is $29 once with no monthly price", () => {
+    expect(paid.map((p) => [BINTROVE_PLANS_DEF[p].monthlyPrice, BINTROVE_PLANS_DEF[p].annualPrice])).toEqual([[3, 24], [7, 59], [10, 89]]);
+    expect(BINTROVE_PLANS_DEF.move.annualPrice).toBe(29);
+    expect(BINTROVE_PLANS_DEF.move.monthlyPrice).toBeUndefined();
+  });
+  it("have six different payment links", () => {
+    const links = paid.flatMap((p) => Object.values(BINTROVE_LINKS[p]));
+    expect(new Set(links).size).toBe(6);
+    for (const l of links) expect(l).toMatch(/^https:\/\/buy\.stripe\.com\//);
+  });
+  // A price missing from one of these means someone pays and gets nothing, or closes and keeps being charged.
+  it("are the same in every function that handles them", () => {
+    const code = (fn) => readFileSync(`supabase/functions/${fn}/index.ts`, "utf8");
+    const ids = [], webhook = code("stripe-webhook"), plan = code("home-plan"), close = code("close-home");
+    for (const p of paid) for (const [interval, id] of Object.entries(BINTROVE_PRICE_IDS[p])) {
+      const cents = BINTROVE_PLANS_DEF[p][interval + "Price"] * 100; ids.push(id);
+      expect(webhook).toMatch(new RegExp(`"${id}": \\{ home_plan: "${p}", +interval: "${interval}" \\}`));
+      expect(plan).toMatch(new RegExp(`id: "${id}", plan: "${p}", +interval: "${interval}", +cents: ${cents} \\}`));
+      expect(close).toContain(`"${id}"`);
+    }
+    expect(new Set(ids).size).toBe(6);
   });
 });
 

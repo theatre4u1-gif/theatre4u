@@ -34,8 +34,8 @@ const LOOK = {
   },
   bintrove: {
     emoji: "📦",
-    headline: "20% off your first year",
-    sub: "Yearly plans from $19.20",
+    headline: "20% off your first year on yearly plans",
+    sub: "From $19.20",
     bg: "linear-gradient(90deg,#083f3c 0%,#0F6E6B 50%,#083f3c 100%)",
     accent: "#F2C45B", text: "#F3FBF9", pillBg: "#F2C45B", pillText: "#0A3F3C",
   },
