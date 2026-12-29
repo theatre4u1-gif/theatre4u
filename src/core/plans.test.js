@@ -54,6 +54,13 @@ describe("BinTrove prices", () => {
     expect(new Set(links).size).toBe(6);
     for (const l of links) expect(l).toMatch(/^https:\/\/buy\.stripe\.com\//);
   });
+  it("are the prices in the BinTrove Terms", () => {
+    const terms = readFileSync("src/core/legal.js", "utf8").split("\n").find((l) => l.includes("BinTrove offers a Free plan"));
+    for (const p of paid) {
+      const { label, monthlyPrice, annualPrice } = BINTROVE_PLANS_DEF[p];
+      expect(terms).toContain(`${label} ($${monthlyPrice}/month or $${annualPrice}/year)`);
+    }
+  });
   // A price missing from one of these means someone pays and gets nothing, or closes and keeps being charged.
   it("are the same in every function that handles them", () => {
     const code = (fn) => readFileSync(`supabase/functions/${fn}/index.ts`, "utf8");

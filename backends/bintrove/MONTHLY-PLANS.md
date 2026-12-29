@@ -17,7 +17,7 @@ Starter $3, Home $7 and Home Plus $10 a month, beside the yearly $24, $59 and $8
 | Home Plus | prod_Vtsc9yLl27rMsJ | price_1Us4rbBRkceXoRsJb9hkblu7 | plink_1Us4sGBRkceXoRsJpyKhmXXa |
 
 ## Release, in this order
-1. Settle the Terms wording (sections 4 and 4a in `src/core/legal.js` still say plans are billed annually).
+1. Terms: Bob chose the drafted wording on Dec 29, 2026, without attorney review, and it is in this change (sections 4 and 4a in `src/core/legal.js`). New homes are recorded as accepting version `2026-12`. To settle before release: section 13 promises that updated Terms are posted "with a new date" (BinTrove's show no date today) and at least 14 days notice of material changes.
 2. Deploy `stripe-webhook` to **both** projects, pinned to the reviewed commit, `verify_jwt` false. The schools handler must know the new prices too, or it would treat a BinTrove payment as an unknown one of its own. Check that an unsigned request still gets a 400.
 3. Deploy `close-home` and the new `home-plan` to BinTrove only, pinned the same way. Without the new `close-home`, a monthly plan that the home didn't record would not be found and canceled. Check that a request with no sign-in gets a 401.
 4. Switch the three payment links on.

@@ -409,7 +409,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             id:user.id, name:homeName, email:user.email, director_name:nm||null,
             type:"", phone:"", location:"", bio:"",
             kind:"home", home_plan:"free", vertical:"home", verticals_enabled:["home"], org_type:"home",
-            terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
+            terms_accepted_at:new Date().toISOString(), terms_version:"2026-12",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
