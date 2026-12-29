@@ -281,7 +281,10 @@ async function sendReceiptEmail(inv: Record<string, any>, toEmail: string, B: WB
     const paidAt  = (inv.status_transitions?.paid_at ?? inv.created ?? Math.floor(Date.now() / 1000)) as number;
     const dateStr = new Date(paidAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/Los_Angeles" });
     const number  = (inv.number ?? "") as string;
-    const lineDesc = (inv.lines?.data?.[0]?.description ?? `${B.plain} ${B.planLabel}`) as string;
+    // A BinTrove plan change lists the credit for the old plan first. The receipt names the new plan instead.
+    const lines = (inv.lines?.data ?? []) as Record<string, any>[];
+    const line  = (IS_BINTROVE_PROJECT && inv.billing_reason === "subscription_update" ? lines.find((l) => l.amount > 0) : null) ?? lines[0];
+    const lineDesc = (line?.description ?? `${B.plain} ${B.planLabel}`) as string;
     const hosted  = (inv.hosted_invoice_url ?? "") as string;
     const pdf     = (inv.invoice_pdf ?? "") as string;
     const btn = (href: string, label: string, solid: boolean) =>

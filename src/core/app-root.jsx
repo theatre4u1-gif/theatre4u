@@ -29,6 +29,7 @@ import { saveScan, takeScan } from "./bintrove-scan.js";
 import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
+import { usePlanArrival } from "./bintrove-arrival.js";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { JoinHome } from "./bintrove-sharing.jsx";
 import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
@@ -285,6 +286,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     } catch(e) {}
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const planArrival = usePlanArrival({ enabled: IS_BINTROVE && loaded && !demoStore, user, org, setOrg });
 
   // ── Detect post-Stripe-payment redirect and refresh org plan ────────────────
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState("");
@@ -1414,8 +1417,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="reports"     && <Reports     items={activeSchool ? schoolItems : vItems} plan={plan} org={viewOrg} userId={org?.id || user?.id} userEmail={user?.email}/>}
                   {page==="funding"     && <FundingPage userId={org?.id || user?.id} org={viewOrg} plan={plan}/>}
                   {page==="prop28"      && <Prop28Page  userId={org?.id || user?.id} org={viewOrg} onNav={nav}/>}
-                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
-              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
+                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
+              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
                   {page==="district"    && (plan==="district" || ownsDistrict || facDistrict) && <DistrictDashboard user={user} plan={plan} onSwitchSchool={switchSchool} isFacilitator={!!facDistrict}/>}
                   {page==="myschool"    && isCoord && <SchoolCoordinatorDashboard user={user} onSwitchSchool={switchSchool}/>}
                   {page==="facschools"  && facDistrict && (

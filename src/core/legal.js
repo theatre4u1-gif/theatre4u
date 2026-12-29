@@ -27,6 +27,8 @@ const PRICING = IS_THEATRE4U
 // Keeps CCPA, cancellation, DMCA, liability cap, and CA consumer arbitration.
 // Entity is always Artstracker LLC. STARTING POINT — have counsel review before heavy marketing.
 const BINTROVE_TERMS_CONTENT = [
+  // Section 13 promises a new date with every change. Keep it in step with terms_version at sign-up.
+  ["Last updated: December 2026", ""],
   ["1. Acceptance of Terms", "By accessing or using BinTrove at bintrove.com, you agree to be bound by these Terms of Service. If you do not agree, please do not use the Service. When you create an account or complete a purchase, you will be asked to affirmatively accept these Terms, and that acceptance is recorded. BinTrove is a product of Artstracker LLC, a California limited liability company."],
   ["2. Description of Service", "BinTrove is a cloud-based home inventory app that helps you catalog your belongings — bins, boxes, and the items inside them — with photos, labels, and QR codes so you can find what you own. We may modify the Service, and we may discontinue it on at least 30 days notice. If we discontinue the Service before the end of a paid term, we will refund the prepaid fees covering the period after discontinuation."],
   ["3. Account Registration and Eligibility", "You must create an account with accurate information and are responsible for keeping your password confidential. You must be 18 years of age or older to create an account. BinTrove is intended for personal and household use. You are responsible for activity under your account, including anyone you invite to share your household."],

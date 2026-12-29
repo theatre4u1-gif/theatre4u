@@ -66,6 +66,8 @@ await send("customer.subscription.deleted", sub(HOME), moved); is("BinTrove: an 
 await send("customer.subscription.updated", sub(HOME), moved); is("BinTrove: news about an old plan leaves the current one alone", saved(), []);
 const change = { ...invoice(lineNew(HOME)), billing_reason: "subscription_update" };
 await send("invoice.paid", change, [org("home")]); is("BinTrove: a plan change payment is logged and Bob is told", [writes.filter(([t]) => t === "stripe_payments").map(([, p]) => p.description), alerts().length], [["Plan change"], 1]);
+const receipt = () => mails.find(m => m.to[0] !== "theatre4u1@gmail.com").html, credit = p => ({ ...lineNew(p), amount: -200, description: "Unused time on Old" }), added = p => ({ ...lineNew(p), amount: 400, description: "Remaining time on New" });
+await send("invoice.paid", { ...invoice(credit(MONTHLY.starter), added(HOME)), billing_reason: "subscription_update" }, [org("home")]); is("BinTrove: a plan change receipt names the new plan, not the credit", [/Remaining time on New/.test(receipt()), /Unused time/.test(receipt())], [true, false]);
 await load("ldmmphwivnnboyhlxipl"); // Theatre4u + ArtsTracker
 for (const [plan, price] of Object.entries(MONTHLY)) {
   is(`Schools: BinTrove ${plan} monthly payment changes nothing`, await send("invoice.paid", invoice(lineNew(price)), [org("theatre")]), NOTHING);
@@ -74,6 +76,7 @@ for (const [plan, price] of Object.entries(MONTHLY)) {
 }
 await send("customer.subscription.deleted", sub(SCHOOL), [{ ...org("theatre"), stripe_subscription_id: "sub_other" }]); is("Schools: ending a plan works as before", saved()[0]?.plan, "free");
 await send("invoice.paid", { ...invoice(lineNew(SCHOOL)), billing_reason: "subscription_update" }, [org("theatre")]); is("Schools: plan change invoices are logged as before (not at all)", writes.filter(([t]) => t === "stripe_payments").length, 0);
+await send("invoice.paid", { ...invoice({ ...credit(SCHOOL) }, added(SCHOOL)), billing_reason: "subscription_update" }, [org("theatre")]); is("Schools: receipts read as before", /Unused time on Old/.test(receipt()), true);
 is("Schools: BinTrove payment sends and changes nothing", await send("invoice.paid", invoice(lineNew(HOME))), NOTHING);
 is("Schools: ended BinTrove plan leaves a known school alone", await send("customer.subscription.deleted", sub(HOME), [org("theatre")]), NOTHING);
 is("Schools: Pro payment gets one Theatre4u receipt", (await send("invoice.paid", invoice(lineNew(SCHOOL)), [org("theatre")])).customer, ["Your Theatre4u payment receipt"]);
