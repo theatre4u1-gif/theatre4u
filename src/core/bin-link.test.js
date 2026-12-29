@@ -95,7 +95,7 @@ for (const [label, impl] of [["website", web], ["phone app", phone]]) {
 
 describe("phone app wiring (app.html)", () => {
   it("BinTrove inserts go through withBin with the home vertical", () => {
-    const n = (html.match(/row = withBin\(row, (?:picked \|\| )?curBin\); row\.vertical = "home";/g) || []).length;
+    const n = (html.match(/row = withBin\(row, bin\); row\.vertical = "home";/g) || []).length;
     expect(n).toBe(2); // single save + several-items save
   });
   it("new bins made on the phone are tagged home (so the website lists them)", () => {

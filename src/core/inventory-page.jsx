@@ -1200,7 +1200,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     if (!IS_BINTROVE || !userId) return;
     let live = true;
     SB.from("storage_locations").select("id,name,code").eq("org_id", userId).eq("vertical", vertical).order("name")
-      .then(({ data }) => { if (!live) return; const list = data || []; setBins(list); setBinsLoaded(true); setBinId(pickDefaultBin(list, presetBinId, recallBin(userId))); });
+      .then(({ data }) => { if (!live || !data) return; setBins(data); setBinsLoaded(true); setBinId(pickDefaultBin(data, presetBinId, recallBin(userId))); });
     return () => { live = false; };
   }, [userId, vertical, presetBinId]);
   // New households have no bins yet, so a bin can be made right here.
@@ -1270,7 +1270,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
       <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? " + (bins.length ? "Pick" : "Name") + " one so you can find them later." : "Put these in:"}</label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
-          <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
+          <option value="">{bins.length || !binsLoaded ? "Not in a bin yet" : "No bins yet"}</option>
           {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
         </select>
         {newBin === null && <button type="button" className="btn btn-o btn-sm" data-testid="bt-batch-newbin" onClick={() => setNewBin("")}>+ New bin</button>}

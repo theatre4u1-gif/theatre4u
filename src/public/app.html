@@ -897,7 +897,7 @@ function ItemDetail({item, onBack, onEdited, onDeleted, userId, plan}) {
 // ── EDIT SHEET
 // ── ══════════════════════════════════════════
 function EditSheet({item, onClose, onSaved, userId, plan}) {
-  const [bins, setBins] = useBins(userId, IS_BINTROVE);
+  const [bins, setBins, binsLoaded] = useBins(userId, IS_BINTROVE);
   const [f, setF] = useState({...item});
   const [saving, setSaving] = useState(false);
   const [uploading, setUpl] = useState(false);
@@ -940,7 +940,7 @@ function EditSheet({item, onClose, onSaved, userId, plan}) {
         h(PhotoGallery,{imgs:imgsOf(f),max:maxImg,uploading,onAdd:handlePhoto,onRemove:removeImage,onCover:makeCover,onCaptureFile:async file=>{ if(!file) return false; const url=await uploadPhoto(file,userId); if(!url) return false; setF(p=>{const cur=imgsOf(p); if(cur.length>=maxImg) return p; const next=[...cur,url]; return {...p,images:next,img:next[0]};}); return true; }}),
         h("div",{className:"fg"},h("label",{className:"fl"},"Name"),h("input",{className:"fi",value:f.name||"",onChange:e=>upd("name",e.target.value)})),
         IS_BINTROVE
-          ? h(BinPicker,{bins,setBins,binId:f.location_id||"",userId,onChoose:bin=>setF(p=>withBin(p,bin,bins.find(b=>String(b.id)===String(p.location_id))||null))})
+          ? h(BinPicker,{bins,setBins,binId:f.location_id||"",userId,known:binsLoaded,onChoose:bin=>setF(p=>withBin(p,bin,bins.find(b=>String(b.id)===String(p.location_id))||null))})
           : h("div",{className:"fg"},h("label",{className:"fl"},"Location"),h("input",{className:"fi",value:f.location||"",onChange:e=>upd("location",e.target.value),placeholder:IS_BINTROVE?"e.g. Garage Shelf A":"e.g. Costume Closet A"})),
         h("div",{className:"fg"},
           h("label",{className:"fl"},"Condition"),
@@ -1026,36 +1026,47 @@ function useBins(userId, enabled){
   const reload = useCallback(()=>{
     if(!enabled || !userId) return;
     SB.from("storage_locations").select("id,name,code,description").eq("org_id", userId).order("name")
-      .then(({data}) => { setBins(data||[]); setLoaded(true); });
+      .then(({data}) => { if(data){ setBins(data); setLoaded(true); } }); // a failed load isn't "no bins"
   }, [userId, enabled]);
   useEffect(()=>{ reload(); }, [reload]);
   return [bins, setBins, loaded, reload];
 }
 
-// "Which bin?" — BinTrove's bin chooser (replaces the free-text LocationPicker on home).
-function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", ask=false, one=false}){
+// A new bin being typed. The several-items list holds its own, so its main button can use the name too.
+function useNewBin(userId, setBins){
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
-  const naming = adding || (ask && !bins.length); // nothing to pick from yet, so go straight to naming one
-  const saveNew = async () => {
-    if(!newName.trim() || saving) return;
+  const reset = () => { setAdding(false); setNewName(""); setErr(""); };
+  const make = async () => { // → {bin} or {msg}
+    if(!newName.trim() || saving) return {};
     setSaving(true); setErr("");
     const {data, error} = await SB.from("storage_locations")
       .insert({org_id:userId, vertical:"home", name:newName.trim()}).select("id,name,code,description").single();
     setSaving(false);
-    if(error){ setErr(capMessage(error.message) || "Couldn't add that bin — please try again."); return; }
-    if(data){
-      setBins(prev => [...prev, data].sort((a,b)=>a.name.localeCompare(b.name)));
-      onChoose(data); setNewName(""); setAdding(false);
-    }
+    if(error || !data){ const msg = capMessage(error && error.message) || "Couldn't add that bin — please try again."; setErr(msg); return {msg}; }
+    setBins(prev => [...prev, data].sort((a,b)=>a.name.localeCompare(b.name)));
+    reset();
+    return {bin:data};
+  };
+  return {adding, setAdding, newName, setNewName, saving, err, reset, make};
+}
+
+// "Which bin?" — BinTrove's bin chooser (replaces the free-text LocationPicker on home).
+function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", ask=false, one=false, known=true, draft=null}){
+  const own = useNewBin(userId, setBins);
+  const {adding, setAdding, newName, setNewName, saving, err, reset, make} = draft || own;
+  const naming = adding || (ask && !bins.length); // nothing to pick from yet, so go straight to naming one
+  const saveNew = async () => {
+    const {bin} = await make();
+    if(bin) onChoose(bin);
   };
   return h("div",{className:"fg bin-picker","data-testid":ask?"bt-ask-bin":undefined,style:{background:ask?"#FFF3D6":"rgba(28,158,143,.08)",border:ask?"2px solid #D99A1C":"1px solid rgba(28,158,143,.35)",borderRadius:10,padding:"10px 12px",marginBottom:14}},
     h("label",{className:"fl",htmlFor:"bt-which-bin",style:ask?{color:"#6b4e00"}:undefined},ask?"Which bin "+(one?"is it":"are these")+" in? "+(bins.length?"Pick":"Name")+" one so you can find "+(one?"it":"them")+" later.":label),
     !(ask && !bins.length) && h("select",{id:"bt-which-bin",className:"fs",value:binId||"",
-      onChange:e=>{ const v=e.target.value; if(v==="__add__"){ setAdding(true); return; } setAdding(false); onChoose(bins.find(b=>String(b.id)===v)||null); }},
-      h("option",{value:""},bins.length?"Not in a bin yet":"No bins yet"),
+      onChange:e=>{ const v=e.target.value; if(v==="__add__"){ setAdding(true); return; } reset(); onChoose(bins.find(b=>String(b.id)===v)||null); }},
+      h("option",{value:""},bins.length||!known?"Not in a bin yet":"No bins yet"),
       bins.map(b=>h("option",{key:b.id,value:b.id},"📦 "+b.name+(b.code?" ("+b.code+")":""))),
       h("option",{value:"__add__"},"+ New bin…")
     ),
@@ -1063,7 +1074,7 @@ function BinPicker({bins, setBins, binId, onChoose, userId, label="Which bin?", 
       h("input",{className:"fi","aria-label":"New bin name",placeholder:"Bin name — e.g. Garage Shelf B",value:newName,autoFocus:adding||one,style:{flex:1},
         onChange:e=>setNewName(e.target.value),onKeyDown:e=>{ if(e.key==="Enter"){ e.preventDefault(); saveNew(); } }}),
       h("button",{className:"btn btn-gold",disabled:saving||!newName.trim(),onClick:saveNew},saving?"…":one?"Save":"Add"),
-      adding && h("button",{className:"btn btn-ghost",onClick:()=>{ setAdding(false); setNewName(""); setErr(""); }},"✕")
+      adding && h("button",{className:"btn btn-ghost",onClick:reset},"✕")
     ),
     err && h("div",{style:{fontSize:12,color:"#b0493e",marginTop:6}},err),
     h("div",{style:{fontSize:11.5,color:ask?"#6b4e00":"var(--muted)",marginTop:6}},"Items in a bin show up when you scan that bin's label.")
@@ -1288,9 +1299,17 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
   // Things saved without a bin can't be found by bin later. Say so, but never block it.
   const askBin = IS_BINTROVE && binsLoaded && !curBin;
   const [askOne, setAskOne] = useState(false); // one item about to be saved with no bin: ask once first
+  const newBatchBin = useNewBin(userId, setBins);
+  const typedBin = IS_BINTROVE && (newBatchBin.adding || (askBin && !bins.length)) && !!newBatchBin.newName.trim();
   const addBatch = async () => {
-    if(addingBatch || !keptBatch) return;
+    if(addingBatch || newBatchBin.saving || !keptBatch) return;
     setAddingBatch(true);
+    let bin = curBin;
+    if(typedBin){ // a bin name typed but not saved yet still counts. If it can't be made, keep the list.
+      const made = await newBatchBin.make();
+      if(!made.bin){ setAddingBatch(false); if(made.msg) alert(made.msg); return; }
+      bin = made.bin; chooseBin(bin);
+    }
     let last=null, failed=false; const savedRows=new Set();
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
@@ -1299,12 +1318,12 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
         purchase_cost:(r.est_value===""||r.est_value==null)?null:Number(r.est_value),
         img:batchImg, images:batchImg?[batchImg]:[] };
       if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
-      if(IS_BINTROVE){ row = withBin(row, curBin); row.vertical = "home"; }
+      if(IS_BINTROVE){ row = withBin(row, bin); row.vertical = "home"; }
       const {data, error} = await SB.from("items").insert(row).select().single();
       if(data){ last=data; savedRows.add(r.key); }
       if(error && IS_BINTROVE){ failed=true; alert(capMessage(error.message) || "Some things weren't saved. They're still on the list, so you can try again."); break; }
     }
-    if(IS_BINTROVE) rememberBin(userId, curBin ? curBin.id : "");
+    if(IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
     setAddingBatch(false);
     if(last) onAdded(last);
     if(failed){ setBatchItems(p=>p.filter(r=>!savedRows.has(r.key))); return; } // saved ones leave the list, so a retry can't add them twice
@@ -1336,7 +1355,8 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
     setSaving(true);
     let row = {...f, org_id:userId, category:validCategory(f.category, CATS)};
     if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical; // active department (RLS-checked)
-    if(IS_BINTROVE){ row = withBin(row, picked || curBin); row.vertical = "home"; rememberBin(userId, (picked || curBin || {}).id || ""); }
+    const bin = next === "nobin" ? null : picked || curBin;
+    if(IS_BINTROVE){ row = withBin(row, bin); row.vertical = "home"; rememberBin(userId, bin ? bin.id : ""); }
     const {data,error} = await SB.from("items").insert(row).select().single();
     setSaving(false);
     if(error && IS_BINTROVE){ alert(capMessage(error.message) || "Couldn't save that item — please try again."); return; }
@@ -1351,7 +1371,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       onClose();
     }
   };
-  const binPicker = IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId}) : null;
+  const binPicker = IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId,known:binsLoaded}) : null;
 
   if(step==="photo") return h("div",{className:"sheet-overlay",onClick:e=>e.target===e.currentTarget&&onClose()},
     h("div",{className:"sheet"},
@@ -1405,7 +1425,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
       ),
       h("div",{className:"sheet-bd"},
         h(ProgramPicker,{ctx,readOnly:true}),
-        IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId,label:"Put these in",ask:askBin}) : null,
+        IS_BINTROVE ? h(BinPicker,{bins,setBins,binId,onChoose:chooseBin,userId,label:"Put these in",ask:askBin,known:binsLoaded,draft:newBatchBin}) : null,
         h("div",{style:{display:"flex",gap:12,marginBottom:14,alignItems:"flex-start"}},
           batchImg?h("img",{src:batchImg,alt:"",style:{width:72,height:72,objectFit:"cover",borderRadius:10,flexShrink:0}}):null,
           h("div",{style:{fontSize:13,color:"#0A5450"}},
@@ -1430,7 +1450,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null}) {
         )),
         h("div",{style:{display:"flex",gap:10,marginTop:16}},
           h("button",{className:"btn btn-ghost",style:{flex:1},onClick:onClose,disabled:addingBatch},"Cancel"),
-          h("button",{className:"btn btn-gold",style:{flex:2},onClick:addBatch,disabled:addingBatch||!keptBatch},addingBatch?"Adding…":("Add "+keptBatch+" item"+(keptBatch!==1?"s":"")+(askBin?" without a bin":"")))
+          h("button",{className:"btn btn-gold",style:{flex:2},onClick:addBatch,disabled:addingBatch||newBatchBin.saving||!keptBatch},addingBatch?"Adding…":("Add "+keptBatch+" item"+(keptBatch!==1?"s":"")+(askBin&&!typedBin?" without a bin":"")))
         )
       )
     )

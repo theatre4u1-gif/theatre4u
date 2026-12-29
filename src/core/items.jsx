@@ -258,7 +258,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     SB.from("funding_sources").select("id,name,source_type").eq("org_id",userId).eq("vertical",vertical).eq("is_active",true).order("name")
       .then(({data})=>{ if(data) setFundSources(data); });
     SB.from("storage_locations").select("id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
-      .then(({data})=>{ if(data) setStorLocs(data); setStorLocsLoaded(true); });
+      .then(({data})=>{ if(data){ setStorLocs(data); setStorLocsLoaded(true); } }); // a failed load isn't "no bins"
   },[userId,vertical]);
 
   // ── BinTrove: "Which bin?" ──
@@ -275,7 +275,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[storLocs,storLocsLoaded,presetBinId,userId]);
   const chooseBin=id=>{
-    binTouched.current=true;
+    binTouched.current=true; setBinAsk(null); // picking up here answers the question too
     setF(p=>{
       const prev=storLocs.find(l=>String(l.id)===String(p.location_id))||null;
       const bin=storLocs.find(l=>String(l.id)===String(id))||null;
@@ -301,7 +301,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setQsaving(false);
     if(error){alert((IS_BINTROVE&&capMessage(error.message))||("Could not create location: "+error.message));return;}
     if(data){
-      if(IS_BINTROVE) binTouched.current=true;
+      if(IS_BINTROVE){ binTouched.current=true; setBinAsk(null); }
       setStorLocs(p=>[...p,data]);
       upd("location_id",data.id);
       upd("location",data.name);
@@ -312,14 +312,15 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // BinTrove: things saved without a bin can't be found by bin later, so ask once, at the moment of
   // saving. Never asked when someone chose "Not in a bin yet" themselves, or skipped it before.
   const[binAsk,setBinAsk]=useState(null); // null = not asking, else {id, name}: a bin picked, or a new one's name
-  const needsBin=()=>IS_BINTROVE&&!item&&!f.location_id&&!binTouched.current&&!binAskSkipped(userId);
+  const needsBin=()=>IS_BINTROVE&&!item&&storLocsLoaded&&!f.location_id&&!binTouched.current&&!binAskSkipped(userId);
   const saveItem=async form=>{
     setSvng(true);
     try{ if(IS_BINTROVE&&!item) rememberBin(userId,form.location_id); await onSave(form); }
     finally{ setSvng(false); }
   };
+  const cantSave=!f.name.trim()||upl||svng; // the form stays editable while the question is open
   const saveInBin=async()=>{
-    if(svng) return;
+    if(cantSave) return;
     const name=binAsk.name.trim();
     let bin=storLocs.find(l=>String(l.id)===String(binAsk.id))||null;
     if(!bin){
@@ -359,7 +360,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           <label className="fl" htmlFor="bt-which-bin">Which bin?</label>
           <div style={{display:"flex",gap:6,alignItems:"center"}}>
             <select id="bt-which-bin" data-testid="bt-which-bin" className="fs" style={{flex:1}} value={f.location_id||""} onChange={e=>chooseBin(e.target.value)}>
-              <option value="">{storLocs.length?"Not in a bin yet":"No bins yet — add one →"}</option>
+              <option value="">{storLocs.length||!storLocsLoaded?"Not in a bin yet":"No bins yet — add one →"}</option>
               {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
             </select>
             <button type="button" className="btn btn-o btn-sm" style={{whiteSpace:"nowrap",flexShrink:0}}
@@ -653,8 +654,8 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
         <input data-testid="bt-ask-bin-name" aria-label="New bin name" className="fi" autoFocus={!storLocs.length} placeholder={storLocs.length?"Or name a new bin":"e.g. "+EX_LOC}
           value={binAsk.name} onChange={e=>setBinAsk({id:"",name:e.target.value})} onKeyDown={e=>{ if(e.key==="Enter"){ e.preventDefault(); saveInBin(); } }}/>
         <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:12}}>
-          <button type="button" data-testid="bt-ask-bin-save" className="btn btn-g" disabled={svng||(!binAsk.id&&!binAsk.name.trim())} style={{opacity:svng||(!binAsk.id&&!binAsk.name.trim())?.45:1}} onClick={saveInBin}>{svng?"Saving…":"Save in this bin"}</button>
-          <button type="button" data-testid="bt-ask-bin-skip" className="btn btn-o" disabled={svng} onClick={()=>{ skipBinAsk(userId); setBinAsk(null); saveItem(f); }}>Skip for now</button>
+          <button type="button" data-testid="bt-ask-bin-save" className="btn btn-g" disabled={cantSave||(!binAsk.id&&!binAsk.name.trim())} style={{opacity:cantSave||(!binAsk.id&&!binAsk.name.trim())?.45:1}} onClick={saveInBin}>{upl?"Uploading…":svng?"Saving…":"Save in this bin"}</button>
+          <button type="button" data-testid="bt-ask-bin-skip" className="btn btn-o" disabled={cantSave} style={{opacity:cantSave?.45:1}} onClick={()=>{ skipBinAsk(userId); setBinAsk(null); saveItem(withBin(f,null)); }}>Skip for now</button>
         </div>
       </div>
     )}
