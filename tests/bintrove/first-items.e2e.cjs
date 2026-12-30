@@ -21,14 +21,14 @@ const found = (name, i = 0) => ({ name, category: "holiday", condition: "Good", 
 const THREE = { used: 1, limit: 10, suggestions: ["Red Tree Skirt", "Star Topper", "Glass Ornaments"].map(found) };
 let pass = 0, failed = 0;
 
-async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, sorts, closeFails = false, interest = [] }) {
+async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, sorts, closeFails = false, interest = [], interestDelay = 0 }) {
   const host = HOSTS[brand], home = brand === "bintrove", REF = home ? HOME : SCHOOLS;
   const vertical = home ? "home" : "theatre";
   const ORG = { id: ME, name: "Test", owner_id: ME, vertical, verticals_enabled: [vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z",
     ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }), ...org };
   const db = { items: Array.isArray(items) ? items.map((x, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, location_id: null, category: "other", condition: "Good", qty: 1, avail: "In Stock", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z", ...x })) : Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
     bins: home && !noBins ? [{ id: BIN, name: binName, code: null, location_type: "named", vertical: "home", org_id: ME }] : [] };
-  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [], sorts: [], invoices: [], interest: [], interestFails: 0 };
+  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [], sorts: [], invoices: [], interest: [], interestFails: 0, interestReads: 0 };
   const phone = size !== COMPUTER;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   if (!url.startsWith("/reset") && signedIn) await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify(session)]);
@@ -60,6 +60,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     if (p === "/rest/v1/ai_scan_log" && method === "POST") { log.scans.push(req.postDataJSON()); return json(null, 201); }
     if (p === "/rest/v1/orgs" && method === "GET") return json(single ? ORG : [ORG]);
     if (p === "/rest/v1/feature_interest") { // interest: earlier answers, or null when the table isn't there yet
+      if (method === "GET") { log.interestReads++; await new Promise((r) => setTimeout(r, interestDelay)); }
       if (!interest) return json({ code: "42P01", message: "no such table" }, 404);
       if (method === "GET") return json(interest.map((answer) => ({ answer })));
       const b = req.postDataJSON(); log.interest.push(b); if (b.answer !== "seen" && log.interestFails-- > 0) return json({ message: "boom" }, 500);
@@ -176,17 +177,32 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     const said = (t) => t.log.interest.map((x) => x.answer).join();
     run(`BinTrove · garage sale bin · ${label} · yes`, { ...G, items: 4 }, async (t, ok) => {
       await card(t).waitFor();
-      if (url === "/" && size !== COMPUTER) { await settle(t); ok(!t.log.interest.length, "below the screen doesn't count as seen", t.log.interest); }
+      if (size !== SMALL) { ok(await t.onScreen("Garage Sale Bin, coming soon. Want it?"), "on the first screen, without scrolling"); const b = await card(t).getByRole("button", { name: "Yes, I want it" }).boundingBox(); ok(b.y + b.height <= size[1], "with its buttons", b); }
+      const add = await t.page.getByRole("button", { name: /Add (an|New) item/i }).first().boundingBox(), box = await card(t).boundingBox(); ok(add.y + add.height <= box.y + 1, "adding an item comes first", [add, box]);
       await card(t).scrollIntoViewIfNeeded(); await settle(t); await t.shot("garage-ask-" + (url === "/" ? size[0] : "app"));
       ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "nothing runs off the side");
       t.log.interestFails = 1; await card(t).getByRole("button", { name: "Yes, I want it" }).click();
       ok(await t.onScreen("That didn't save. Please try again."), "a failed save is not called counted");
       await card(t).getByRole("button", { name: "Yes, I want it" }).click(); ok(await t.onScreen("Thanks! We counted your vote."), "says thanks"); await t.shot("garage-thanks-" + (url === "/" ? size[0] : "app"));
       ok(said(t) === "seen,want,want" && t.log.interest.every((x) => x.org_id === ME && x.feature === "garage_sale_bin" && Object.keys(x).length === 3), "saves only the home, the feature and the answer", t.log.interest);
+      const reads = t.log.interestReads; await t.page.reload(); await t.page.getByText("Old thing 1").first().waitFor(); await settle(t); ok(await t.page.locator("[data-testid^=bt-garage]").count() === 0 && t.log.interestReads === reads, "stays gone after a reload, with no gap and no second ask");
+    });
+    if (size === PHONE) run(`BinTrove · garage sale bin · ${label} · below a short screen`, { url, size: [390, url === "/" ? 480 : 220], items: 4 }, async (t, ok) => {
+      await card(t).waitFor(); await settle(t); ok(!t.log.interest.length, "not counted as seen until it's on screen", t.log.interest);
+      await card(t).scrollIntoViewIfNeeded(); await settle(t); ok(said(t) === "seen", "then counted once", t.log.interest);
+    });
+    run(`BinTrove · garage sale bin · ${label} · slow connection`, { ...G, items: 4, interestDelay: 1500 }, async (t, ok) => {
+      const space = t.page.getByTestId("bt-garage-space"), y = async () => (await t.page.getByText("Old thing 1").first().boundingBox()).y;
+      await space.waitFor(); const before = await y(), h1 = (await space.boundingBox()).height; ok(await space.getByRole("button").count() === 0 && !t.log.interest.length, "its space is held, with nothing to tap or count yet");
+      await card(t).waitFor(); ok(Math.abs(await y() - before) < 1 && Math.abs((await card(t).boundingBox()).height - h1) < 1, "nothing on the page moves when it arrives", [before, await y()]);
+    });
+    run(`BinTrove · garage sale bin · ${label} · no reply`, { ...G, items: 4, interestDelay: 5000 }, async (t, ok) => {
+      const any = t.page.locator("[data-testid^=bt-garage]"); await any.waitFor(); await any.waitFor({ state: "detached", timeout: 4500 }); await t.page.waitForTimeout(3500);
+      ok(await any.count() === 0 && !t.log.interest.length, "the space closes after 3 seconds and a late reply doesn't bring it back");
     });
     run(`BinTrove · garage sale bin · ${label} · no`, { ...G, items: 4, interest: ["seen"] }, async (t, ok) => { await card(t).getByRole("button", { name: "No thanks" }).click(); await settle(t); ok(await card(t).count() === 0 && said(t) === "no", "goes away, and seeing it again isn't saved twice", t.log.interest); });
     for (const [why, o] of [["2 items", { items: 2 }], ["already said yes", { items: 4, interest: ["seen", "want"] }], ["already said no", { items: 4, interest: ["seen", "no"] }], ["no table yet", { items: 4, interest: null }]])
-      run(`BinTrove · garage sale bin · ${label} · hidden: ${why}`, { ...G, ...o }, async (t, ok) => { await settle(t); await t.page.waitForTimeout(800); ok(await card(t).count() === 0 && !t.log.interest.length && /Old thing 1/.test(await t.page.locator("body").innerText()), "not shown, nothing saved", t.log.interest); });
+      run(`BinTrove · garage sale bin · ${label} · hidden: ${why}`, { ...G, ...o }, async (t, ok) => { await settle(t); await t.page.waitForTimeout(800); ok(await t.page.locator("[data-testid^=bt-garage]").count() === 0 && !t.log.interest.length && /Old thing 1/.test(await t.page.locator("body").innerText()), "not shown, nothing saved", t.log.interest); });
   }
   for (const brand of ["theatre4u", "artstracker"]) for (const url of ["/", "/app.html"])
     run(`${brand} · no garage sale bin · ${url}`, { brand, url, items: 4 }, async (t, ok) => { await t.page.waitForTimeout(2000); const body = await t.page.locator("body").innerText(); ok(/Inventory|Recent items/i.test(body) && await t.page.getByTestId("bt-garage").count() === 0 && !t.log.interest.length, "signed in, and not shown", body.slice(0, 200)); });

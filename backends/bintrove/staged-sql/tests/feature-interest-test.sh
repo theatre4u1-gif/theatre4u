@@ -15,12 +15,12 @@ do $$ begin create role authenticated; exception when duplicate_object then null
 create schema auth; grant usage on schema auth, public to anon, authenticated;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;
 alter default privileges in schema public grant all on tables to anon, authenticated;
-create table orgs(id uuid primary key, owner_id uuid, kind text default 'home', is_internal boolean default false);
+create table orgs(id uuid primary key, owner_id uuid, kind text default 'home', email text, is_internal boolean default false);
 create table signup_events(org_id uuid, utm_source text);
 alter table orgs enable row level security;
 create policy orgs_select on orgs for select to authenticated using (id = auth.uid() or owner_id = auth.uid());
-insert into orgs(id, owner_id) select x, x from (select ('00000000-0000-4000-8000-0000000000'||lpad(n::text,2,'0'))::uuid x from generate_series(1,6) n) z;
-update orgs set is_internal = true where id::text like '%05';
+insert into orgs(id, owner_id) select x, x from (select ('00000000-0000-4000-8000-0000000000'||lpad(n::text,2,'0'))::uuid x from generate_series(1,7) n) z;
+update orgs set is_internal = true where id::text like '%05'; update orgs set email = 'demo@bintrove.com' where id::text like '%07';
 insert into signup_events select id, 'userbrain' from orgs where id::text like '%06';
 SQL
 run -f $F; run -f $F 2>/dev/null
@@ -33,7 +33,7 @@ is "can't backdate" "$(as 2 "insert into feature_interest(org_id,feature,answer,
 is "reads only their own" "$(as 1 'select count(*) from feature_interest' | head -1)/$(as 2 'select count(*) from feature_interest' | head -1)" 2/0
 is "can't change or delete" "$(as 1 "update feature_interest set answer='no'")/$(as 1 'delete from feature_interest')" REFUSED/REFUSED
 is "signed-out visitors get nothing" "$(run -At -c 'set role anon' -c 'select count(*) from feature_interest' 2>/dev/null || echo REFUSED)" REFUSED
-say 2 2 seen >/dev/null; say 3 3 seen >/dev/null; say 3 3 no >/dev/null; say 5 5 seen >/dev/null; say 5 5 want >/dev/null; say 6 6 seen >/dev/null; say 6 6 want >/dev/null
+say 2 2 seen >/dev/null; say 3 3 seen >/dev/null; say 3 3 no >/dev/null; say 5 5 seen >/dev/null; say 5 5 want >/dev/null; say 6 6 seen >/dev/null; say 6 6 want >/dev/null; say 7 7 want >/dev/null
 is "count: shown, want, no, without our own or the testers" "$(run -At -f feature_interest_count.sql)" "3|1|1"
 run -c "delete from orgs where id='$(u 1)'"; is "removing a home removes its answers" "$(run -At -c "select count(*) from feature_interest where org_id='$(u 1)'")" 0
 run -f rollback/20261229_feature_interest_rollback.sql; is "undo removes the table" "$(run -At -c "select to_regclass('public.feature_interest') is null")" t

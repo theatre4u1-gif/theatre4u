@@ -136,18 +136,20 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd, openAddBin
         </div>
       )}
 
+      {/* Quick actions */}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
+        {action("Add an item", "📸", () => add && add())}
+        {action("Add a bin", "➕", () => (openAddBin || add)?.())}
+        {action("Browse my bins", "🔎", () => goInventory && goInventory())}
+      </div>
+
+      <GarageBinCard orgId={orgId} itemCount={itemCount} guest={guest} />
+
       {/* Stats */}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
         {stat(bins == null ? "…" : bins, "Bins", "📦", binsSub)}
         {stat(itemCount, "Items", "🏷️", itemsSub)}
         {stat((items || []).filter(i => i && (i.img || i.images?.length)).length, "With photos", "📷")}
-      </div>
-
-      {/* Quick actions */}
-      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: itemCount > 0 ? 12 : 22 }}>
-        {action("Add an item", "📸", () => add && add())}
-        {action("Add a bin", "➕", () => (openAddBin || add)?.())}
-        {action("Browse my bins", "🔎", () => goInventory && goInventory())}
       </div>
 
       {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show.
@@ -161,8 +163,6 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd, openAddBin
           {shareMsg && <div style={{ marginTop: 8, fontSize: 12.5, color: TEAL, fontWeight: 600 }}>{shareMsg}</div>}
         </div>
       )}
-
-      <GarageBinCard orgId={orgId} itemCount={itemCount} guest={guest} />
 
       {/* Recent */}
       <div style={card}>
