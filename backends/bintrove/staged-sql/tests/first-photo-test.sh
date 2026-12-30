@@ -25,6 +25,7 @@ alter table orgs enable row level security;
 create policy orgs_select on orgs for select to authenticated using (id = auth.uid() or owner_id = auth.uid());
 insert into orgs(id, owner_id, email) select x, x, 'h'||right(x::text,2)||'@example.com' from (select ('00000000-0000-4000-8000-0000000000'||lpad(n::text,2,'0'))::uuid x from generate_series(1,9) n) z;
 update orgs set is_internal = true where id::text like '%05'; update orgs set email = 'demo@bintrove.com' where id::text like '%07';
+insert into orgs(id, owner_id, email) values ('2146e88a-3c68-4eb0-9ae1-d9f2717a62de','2146e88a-3c68-4eb0-9ae1-d9f2717a62de','family@example.com');
 insert into signup_events select id, 'userbrain' from orgs where id::text like '%06';
 update orgs set email_opt_out = true where id::text like '%03'; update orgs set account_status = 'closed' where id::text like '%04'; update orgs set email = ' ' where id::text like '%08';
 insert into email_sequence(org_id,email_num,status) select id, 1, 'sent' from orgs where id::text like '%01';
@@ -38,6 +39,7 @@ is "nobody can read, change or remove steps from the app" "$(as 1 'select step f
 is "can't backdate" "$(as 2 "insert into first_steps(org_id,step,created_at) values('$(u 2)','camera_opened','2020-01-01')")" REFUSED
 is "signed-out visitors get nothing" "$(run -At -c 'set role anon' -c "insert into first_steps(org_id,step) values('$(u 1)','camera_opened')" 2>/dev/null || echo REFUSED)" REFUSED
 step 1 1 camera_opened >/dev/null; step 2 2 first_screen_shown >/dev/null; step 3 3 items_saved >/dev/null; for n in 5 6 7; do step $n $n first_screen_shown >/dev/null; step $n $n camera_opened >/dev/null; done
+run -c "insert into first_steps(org_id,step) values('2146e88a-3c68-4eb0-9ae1-d9f2717a62de','first_screen_shown')"
 is "count: new homes only, without our own or the testers" "$(run -At -f first_steps_count.sql | grep -v '|0' | tr '\n' ' ')" "first_screen_shown|2 camera_opened|1 "
 day() { run -At -c "select to_char(weekend_reminder_day('$1'),'Dy YYYY-MM-DD')"; }
 is "Wednesday: this Saturday" "$(day '2026-12-30 14:00-08')" "Sat 2027-01-02"

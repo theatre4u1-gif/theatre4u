@@ -1263,12 +1263,26 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   useEffect(() => { if (startFile && !started.current) { started.current = true; runScan(startFile); } }, []);
   useEffect(() => { if (step === "review") note("list_shown"); }, [step]);
   useEffect(() => { if (err && step === "photo") note("scan_failed"); }, [err, step]);
+  // BinTrove: after a few seconds the wait offers a way out, and it gives up by itself. A later answer is ignored.
+  const runNo = useRef(0), slowTimer = useRef(null), limitTimer = useRef(null);
+  const [slow, setSlow] = useState(false);
+  const clearTimers = () => { clearTimeout(slowTimer.current); clearTimeout(limitTimer.current); };
+  const endRun = () => { runNo.current++; clearTimers(); };
+  useEffect(() => () => { if (IS_BINTROVE) endRun(); }, []);
+  const stopScan = () => { note("scan_stopped"); endRun(); setImg(null); setStep("photo"); };
   const runScan = async (file) => {
     if (!file) return;
+    const mine = ++runNo.current, gone = () => IS_BINTROVE && runNo.current !== mine;
     setErr(""); setPartial(false); setStep("loading");
+    if (IS_BINTROVE) {
+      setSlow(false); clearTimers();
+      slowTimer.current = setTimeout(() => setSlow(true), 2000);
+      limitTimer.current = setTimeout(() => { if (gone()) return; endRun(); logScanFailure(userId, "no_answer", "batch"); setImg(null); setErr("That took too long. Check your connection and try again."); setStep("photo"); }, 75000);
+    }
     try {
       const url = await uploadPhoto(file, userId);
-      if (!url) { logScanFailure(userId, "photo_not_uploaded", "batch"); setErr("That photo couldn't be used — try another."); setStep("photo"); return; }
+      if (gone()) return;
+      if (!url) { clearTimers(); logScanFailure(userId, "photo_not_uploaded", "batch"); setErr("That photo couldn't be used — try another."); setStep("photo"); return; }
       setImg(url);
       const { data: { session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`, {
@@ -1277,6 +1291,8 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
         body: JSON.stringify({ url, mode: "batch", vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: cats.map(c => ({ id: c.id, label: c.label })), conditions: CONDS }),
       });
       const d = await res.json().catch(() => ({}));
+      if (gone()) return;
+      clearTimers();
       if (!res.ok || d.error) { if (!d.error) logScanFailure(userId, "http_" + res.status, "batch"); setErr(d.message || "The scan didn't work — try a clearer photo or add items manually."); setStep("photo"); return; }
       const list = (d.suggestions || []).map((s, i) => ({ ...s, key: i, qty: s.quantity || 1, keep: true, img: url, cropping: !!s.box }));
       if (!list.length) { setErr("Couldn't make out any items. Try a closer photo."); setStep("photo"); return; }
@@ -1289,7 +1305,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
         try { const file = await cropToFile(url, s.box); if (file) cropped = await uploadPhoto(file, userId); } catch (e) {}
         setRows(p => p.map(r => r.key === idx ? { ...r, img: cropped || r.img, cropping: false } : r));
       });
-    } catch (e) { logScanFailure(userId, "no_answer", "batch"); setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
+    } catch (e) { if (gone()) return; clearTimers(); logScanFailure(userId, "no_answer", "batch"); setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
   };
 
   // Things saved without a bin can't be found by bin later. Say so where it's decided, but never block it.
@@ -1365,7 +1381,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     // Keep what wasn't saved on screen. The saved ones leave the list, so trying again can't add them twice.
     if (IS_BINTROVE && failed) {
       setRows(p => p.filter(r => !saved.has(r.key)));
-      setErr((saved.size ? "Saved " + saved.size + ". " : "") + "The things below aren't saved yet. Try again, or close to leave them out.");
+      setErr((saved.size ? "Saved " + saved.size + ". " : "") + "The things below aren't saved yet. " + (!first ? "Try again, or close to leave them out." : done.count ? "Try again, or leave the rest out." : "Please try again."));
       return;
     }
     if (onDone) onDone(done);
@@ -1404,6 +1420,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
             <div style={{ textAlign: "center", padding: "30px 0", color: MUT }}>
               {img && <img src={img} alt="" style={{ maxWidth: 220, borderRadius: 10, marginBottom: 14, display: "block", margin: "0 auto 14px" }} />}
               <div>{first ? "Looking at your photo. This takes a few seconds…" : "Identifying everything in the photo…"}</div>
+              {IS_BINTROVE && slow && <button type="button" className="btn btn-o" data-testid="bt-scan-stop" style={{ marginTop: 18 }} onClick={stopScan}>Stop and go back</button>}
             </div>
           )}
           {step === "review" && (

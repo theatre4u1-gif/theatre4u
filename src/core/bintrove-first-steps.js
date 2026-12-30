@@ -3,7 +3,7 @@
 // Until the tables exist (backends/bintrove/staged-sql/20261230_*), steps go nowhere and the reminder stays hidden.
 import { IS_BINTROVE } from "./config.js";
 
-export const STEPS = ["first_screen_shown", "camera_opened", "library_opened", "practice_opened", "photo_chosen", "scan_failed",
+export const STEPS = ["first_screen_shown", "camera_opened", "library_opened", "practice_opened", "photo_chosen", "scan_failed", "scan_stopped",
   "list_shown", "list_closed", "items_saved", "type_instead", "form_closed", "looked_around", "bin_made", "bin_ask_shown", "bin_ask_no", "reminder_asked"];
 
 const session = () => { try { return window.sessionStorage; } catch (e) { return null; } };
@@ -11,13 +11,16 @@ const local = () => { try { return window.localStorage; } catch (e) { return nul
 const get = (s, k) => { try { return s.getItem(k); } catch (e) { return null; } };
 const set = (s, k, v) => { try { s.setItem(k, v); } catch (e) { /* private mode */ } };
 
-// Never waited for, and never shown to the person if it fails.
+// Never waited for, and never shown to the person if it fails. A step is only remembered as sent once it's
+// stored (or already was, 23505), so one lost to a bad connection is sent again the next time it happens.
+const sending = new Set();
 export function noteStep(sb, orgId, step, store = local()) {
   if (!orgId || !STEPS.includes(step)) return false;
   const k = "bt_step_" + orgId + "_" + step;
-  if (get(store, k)) return false;
-  set(store, k, "1");
-  try { Promise.resolve(sb.from("first_steps").insert({ org_id: orgId, step })).catch(() => {}); } catch (e) { /* ignore */ }
+  if (sending.has(k) || get(store, k)) return false;
+  sending.add(k);
+  const done = (r) => { if (r && (!r.error || r.error.code === "23505")) set(store, k, "1"); sending.delete(k); };
+  try { Promise.resolve(sb.from("first_steps").insert({ org_id: orgId, step })).then(done, () => done()); } catch (e) { done(); }
   return true;
 }
 

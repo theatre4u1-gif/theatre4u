@@ -1,6 +1,6 @@
 -- BinTrove: which simple step a new home reached ("camera_opened"). BinTrove project ONLY (mdwuholylehviwezmadf).
 -- One row per home and step. It has no room for anything else: no photo, no item name, no bin name.
--- Safe to run before or after the website release: until it exists, steps are simply not kept.
+-- Run it BEFORE the website release, so no step is missed. It changes nothing on its own.
 -- Undo: rollback/20261230_first_steps_rollback.sql
 begin;
 
@@ -12,7 +12,7 @@ end $$;
 
 create table if not exists public.first_steps (
   org_id     uuid not null references public.orgs(id) on delete cascade,
-  step       text not null check (step in ('first_screen_shown', 'camera_opened', 'library_opened', 'practice_opened', 'photo_chosen', 'scan_failed',
+  step       text not null check (step in ('first_screen_shown', 'camera_opened', 'library_opened', 'practice_opened', 'photo_chosen', 'scan_failed', 'scan_stopped',
     'list_shown', 'list_closed', 'items_saved', 'type_instead', 'form_closed', 'looked_around', 'bin_made', 'bin_ask_shown', 'bin_ask_no', 'reminder_asked')),
   created_at timestamptz not null default now(),
   primary key (org_id, step)

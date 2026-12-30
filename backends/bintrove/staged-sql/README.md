@@ -59,7 +59,7 @@ The website can be released before or after: the card stays hidden until the tab
 | `rollback/20261230_*_rollback.sql` | Undo for each. Remove the job before the reminders table. |
 | `tests/first-photo-test.sh` | Tests the two tables on a throwaway local Postgres. |
 
-Order: merge (the website works without any of this); `20261230_first_steps.sql`; deploy
+Order: `20261230_first_steps.sql` first, so no step is missed; merge (the website works without any of this); deploy
 `weekend-reminder` pinned to the merge commit (`verify_jwt` false); the job; and last
 `20261230_weekend_reminders.sql`, because the button appears as soon as that table exists. Then call
 the function once with `dry_run`.

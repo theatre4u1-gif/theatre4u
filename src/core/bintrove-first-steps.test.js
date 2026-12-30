@@ -3,19 +3,29 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as web from "./bintrove-first-steps.js";
+import { BINTROVE_PLANS_DEF } from "./plans.js";
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const block = read("../public/app.html").split("// BEGIN_FIRST_STEP_HELPERS")[1].split("// END_FIRST_STEP_HELPERS")[0];
-const phone = new Function(block + "\nreturn { STEPS, noteStep, quiet, setQuiet, reminderLabel, dayWords };")();
+const phone = new Function(block + "\nreturn { STEPS, noteStep, quiet, setQuiet, reminderLabel, dayWords, HOME_ITEM_LIMITS };")();
 const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
 for (const [label, impl] of [["website", web], ["phone page", phone]]) describe("first steps, " + label, () => {
-  it("records a step once, with only the home and the step", () => {
+  const settle = () => new Promise((ok) => setTimeout(ok));
+  it("records a step once, with only the home and the step", async () => {
     const rows = [], sb = { from: (t) => ({ insert: (r) => { rows.push([t, r]); return Promise.resolve({}); } }) }, s = mem();
     expect(impl.noteStep(sb, "o1", "camera_opened", s)).toBe(true);
-    expect(impl.noteStep(sb, "o1", "camera_opened", s)).toBe(false);
+    expect(impl.noteStep(sb, "o1", "camera_opened", s)).toBe(false); // while it's on its way
+    await settle();
+    expect(impl.noteStep(sb, "o1", "camera_opened", s)).toBe(false); // and once it's stored
     expect(impl.noteStep(sb, "o1", "Grandma's ring", s)).toBe(false);
     expect(rows).toEqual([["first_steps", { org_id: "o1", step: "camera_opened" }]]);
+  });
+  it("a step that wasn't stored is sent again next time; one already on record isn't", async () => {
+    const answers = [Promise.reject(new Error("offline")), Promise.resolve({ error: { code: "42P01" } }), Promise.resolve({ error: { code: "23505" } })];
+    let sent = 0; const sb = { from: () => ({ insert: () => answers[sent++] }) }, s = mem();
+    for (let i = 0; i < 5; i++) { impl.noteStep(sb, "o9", "list_shown", s); await settle(); }
+    expect(sent).toBe(3);
   });
   it("a failure never reaches the person", () => {
     const blocked = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
@@ -55,6 +65,9 @@ describe("who sees the first screen", () => {
   });
   it("both copies know the same steps, and so does the database", () => {
     expect(phone.STEPS).toEqual(web.STEPS);
+    for (const [plan, def] of Object.entries(BINTROVE_PLANS_DEF)) expect(phone.HOME_ITEM_LIMITS[plan] ?? Infinity).toBe(def.maxItems);
+    const count = read("../../backends/bintrove/staged-sql/first_steps_count.sql").split("unnest(array[")[1].split("])")[0];
+    expect([...count.matchAll(/'(\w+)'/g)].map((m) => m[1])).toEqual(web.STEPS);
     const sql = read("../../backends/bintrove/staged-sql/20261230_first_steps.sql");
     expect([...sql.split("check (step in (")[1].split("))")[0].matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...web.STEPS].sort());
   });

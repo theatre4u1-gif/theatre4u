@@ -1022,15 +1022,18 @@ function binAskSkipped(orgId, store){
 // Inline copy of src/core/bintrove-first-steps.js (app.html can't import it); its test runs against both.
 // Never what is in a photo, never the name of an item or a bin.
 // BEGIN_FIRST_STEP_HELPERS
-var STEPS = ["first_screen_shown", "camera_opened", "library_opened", "practice_opened", "photo_chosen", "scan_failed",
+var STEPS = ["first_screen_shown", "camera_opened", "library_opened", "practice_opened", "photo_chosen", "scan_failed", "scan_stopped",
   "list_shown", "list_closed", "items_saved", "type_instead", "form_closed", "looked_around", "bin_made", "bin_ask_shown", "bin_ask_no", "reminder_asked"];
+var sending = {}; // a step is only remembered as sent once it is stored, or already was (23505)
 function noteStep(sb, orgId, step, store){
   var st = store || (typeof localStorage !== "undefined" ? localStorage : null);
   if(!orgId || STEPS.indexOf(step) < 0) return false;
   var k = "bt_step_" + orgId + "_" + step;
+  if(sending[k]) return false;
   try { if(st.getItem(k)) return false; } catch(e) {}
-  try { st.setItem(k, "1"); } catch(e) {}
-  try { Promise.resolve(sb.from("first_steps").insert({ org_id: orgId, step: step })).catch(function(){}); } catch(e) {}
+  sending[k] = true;
+  var done = function(r){ delete sending[k]; if(r && (!r.error || r.error.code === "23505")){ try { st.setItem(k, "1"); } catch(e) {} } };
+  try { Promise.resolve(sb.from("first_steps").insert({ org_id: orgId, step: step })).then(done, function(){ done(); }); } catch(e) { done(); }
   return true;
 }
 function quiet(what, orgId, tab){
@@ -1050,6 +1053,7 @@ function dayWords(date){
   if(!p[0] || !p[1] || !p[2]) return "this weekend";
   return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(p[0], p[1] - 1, p[2])));
 }
+var HOME_ITEM_LIMITS = { free: 30, starter: 100, home: 300 }; // same as BINTROVE_PLANS_DEF in src/core/plans.js; the rest have no limit
 // END_FIRST_STEP_HELPERS
 const note = (orgId, step) => { if(IS_BINTROVE) noteStep(SB, orgId, step); };
 
@@ -1366,7 +1370,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
 
   // AI Scan (BinTrove): batch mode — identify EACH item in the photo. One item -> prefill the
   // single form; several -> a review list. Returns the next step to show.
-  const scanPhoto = async (url, mode) => {
+  const scanPhoto = async (url, mode, gone) => {
     try {
       const { data:{ session } } = await SB.auth.getSession();
       const res = await fetch(`${SB_URL}/functions/v1/scan-item`,{
@@ -1375,10 +1379,11 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
         body: JSON.stringify({ url, mode, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: CATS.map(c=>({id:c.id,label:c.label})), conditions: CONDS })
       });
       const d = await res.json().catch(()=>({}));
-      if(!res.ok || d.error){ if(!d.error) logScanFailure(userId,"http_"+res.status,mode); setScanErr(d.message||"Couldn't scan that photo — fill in the details below."); return "details"; }
+      if(gone()) return null;
+      if(!res.ok || d.error){ if(!d.error) logScanFailure(userId,"http_"+res.status,mode); setScanErr(d.message||noScan); return "details"; }
       if(mode==="batch"){
         const list = (d.suggestions||[]).filter(s=>s&&s.name);
-        if(!list.length){ setScanErr("Couldn't make out separate items — try a closer photo, or fill in the details below."); return "details"; }
+        if(!list.length){ setScanErr(startFile ? "Couldn't make out separate items. Try a closer photo." : "Couldn't make out separate items — try a closer photo, or fill in the details below."); return "details"; }
         setBatchItems(list.map((s,i)=>({ key:i, keep:true, name:s.name||"", category:s.category||CATS[0].id, condition:s.condition||"Good", qty:s.quantity||1, est_value:(s.est_value==null?"":s.est_value) })));
         setScanInfo({used:d.used,limit:d.limit,partial:!!d.partial});
         return "review";
@@ -1394,20 +1399,36 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
       }));
       if(s.name) setScanInfo({confidence:s.confidence||"medium",used:d.used,limit:d.limit});
       return "details";
-    } catch(e){ logScanFailure(userId,"no_answer",mode); setScanErr("Couldn't scan that photo — fill in the details below."); return "details"; }
+    } catch(e){ if(gone()) return null; logScanFailure(userId,"no_answer",mode); setScanErr(noScan); return "details"; }
   };
 
   const maxImg = maxImgFor(plan);
   const handlePhoto = e => { const file = e.target.files?.[0]; if(file) takeFile(file, scanMode); };
+  // BinTrove, a photo taken before this sheet opened: there's nothing behind it to tap, so after a few seconds
+  // it offers a way out, and it gives up by itself. An answer that comes later is ignored.
+  const noScan = startFile ? "Couldn't scan that photo. Please try again." : "Couldn't scan that photo — fill in the details below.";
+  const runNo = useRef(0), slowTimer = useRef(null), limitTimer = useRef(null);
+  const [slow, setSlow] = useState(false);
+  const endRun = () => { runNo.current++; clearTimeout(slowTimer.current); clearTimeout(limitTimer.current); };
+  useEffect(()=>()=>{ if(startFile) endRun(); },[]);
+  const stopScan = () => { note(userId,"scan_stopped"); endRun(); onClose(); };
   const takeFile = async (file, scanMode) => {
+    const mine = ++runNo.current, gone = () => !!startFile && runNo.current !== mine;
+    if(startFile){
+      setSlow(false); clearTimeout(slowTimer.current); clearTimeout(limitTimer.current);
+      slowTimer.current = setTimeout(()=>setSlow(true), 2000);
+      limitTimer.current = setTimeout(()=>{ if(gone()) return; endRun(); logScanFailure(userId,"no_answer",scanMode); note(userId,"scan_failed"); setUpl(false); setScanning(false); setScanErr("That took too long. Check your connection and try again."); setStep("photo"); }, 75000);
+    }
     setScanErr(""); setScanInfo(null); setBatchItems([]);
     setUpl(true);
     const url = await uploadPhoto(file, userId);
+    if(gone()) return;
     if(url) { setF(p=>({...p,images:[url],img:url})); setBatchImg(url); }
     else if(SCAN_ENABLED && scanMode!=="none") logScanFailure(userId,"photo_not_uploaded",scanMode);
     setUpl(false);
     let next = "details";
-    if(url && SCAN_ENABLED && scanMode!=="none"){ setScanning(true); next = await scanPhoto(url, scanMode) || "details"; setScanning(false); }
+    if(url && SCAN_ENABLED && scanMode!=="none"){ setScanning(true); next = await scanPhoto(url, scanMode, gone) || "details"; if(gone()) return; setScanning(false); }
+    if(startFile) endRun();
     if(next==="review") note(userId,"list_shown"); else if(SCAN_ENABLED && scanMode==="batch") note(userId,"scan_failed");
     if(startFile && next==="details"){ if(!url) setScanErr("That photo couldn't be used. Try another."); next = "photo"; }
     setStep(next);
@@ -1496,7 +1517,8 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
 
   if(startFile && step==="photo" && (uploading||scanning||!started.current)) return h("div",{className:"sheet-overlay"},
     h("div",{className:"sheet"},h("div",{className:"sheet-bd",role:"status",style:{display:"flex",flexDirection:"column",alignItems:"center",gap:16,padding:"60px 24px"}},
-      h("div",{className:"spin"}),h("span",{style:{fontSize:16,textAlign:"center"}},"Looking at your photo. This takes a few seconds…"))));
+      h("div",{className:"spin"}),h("span",{style:{fontSize:16,textAlign:"center"}},"Looking at your photo. This takes a few seconds…"),
+      slow && h("button",{className:"btn btn-ghost","data-testid":"bt-scan-stop",onClick:stopScan},"Stop and go back"))));
 
   if(step==="photo") return h("div",{className:"sheet-overlay",onClick:e=>e.target===e.currentTarget&&onClose()},
     h("div",{className:"sheet"},
@@ -2821,7 +2843,8 @@ function App() {
   const [viewItem, setViewItem] = useState(null);
   const [addOpen, setAddOpen]   = useState(false);
   const [addBin, setAddBin]     = useState(null); // BinTrove: bin to fill when the Add sheet opens
-  const openAdd = (bin, how) => { setAddBin(bin && bin.id ? bin : null); setAddHow(how || {}); setAddOpen(true); };
+  const savedNow = useRef(false); // something was saved while the sheet was open
+  const openAdd = (bin, how) => { savedNow.current = false; setAddBin(bin && bin.id ? bin : null); setAddHow(how || {}); setAddOpen(true); };
   const [addHow, setAddHow]     = useState({});    // BinTrove: how the sheet starts: {startFile, startTyping, first}
   const [itemsKnown, setItemsKnown] = useState(false); // the list loaded, so "nothing saved" is a fact
   const [lookAround, setLookAround] = useState(false);
@@ -2908,7 +2931,7 @@ function App() {
   },[user]);
 
   const handleItemAdded = useCallback((item, msg)=>{
-    note(item.org_id,"items_saved");
+    savedNow.current = true; note(item.org_id,"items_saved");
     setItems(p=>[item,...p]);
     showT(msg || "✓ Item added to inventory");
   },[]);
@@ -2980,7 +3003,8 @@ function App() {
     onPhoto:(file,bin)=>openAdd(bin,{startFile:file,first:true}),
     onType:()=>{ note(homeId,"type_instead"); openAdd(null,{startTyping:true}); },
     onLeave:()=>{ note(homeId,"looked_around"); setQuiet("first",homeId); setLookAround(true); }}) : null;
-  const binMade = bin => { note(homeId,"bin_made"); if(SCAN_ENABLED && !quiet("bin",homeId)) setBinAsk(bin); };
+  const full = items.length >= (HOME_ITEM_LIMITS[org?.home_plan||"free"] ?? Infinity); // no room, so don't ask
+  const binMade = bin => { note(homeId,"bin_made"); if(SCAN_ENABLED && !full && !quiet("bin",homeId)) setBinAsk(bin); };
 
   const navItems = [
     {id:"home",    label:"Home",       icon:Ic.home},
@@ -3017,7 +3041,7 @@ function App() {
     !viewItem && !firstOn && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && h("button",{className:"fab",onClick:()=>openAdd(null)},Ic.plus(26)),
     // Add sheet
     binAsk && h(BinAsk,{orgId:homeId,bin:binAsk,onNo:()=>{ setQuiet("bin",homeId); setBinAsk(null); },onPhoto:(file,bin)=>{ setBinAsk(null); openAdd(bin,{startFile:file}); }}),
-    addOpen && h(AddSheet,{...addHow,onClose:()=>{ if(addHow.startTyping && !items.length) note(homeId,"form_closed"); setAddOpen(false);setAddBin(null);},onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx,presetBin:addBin})
+    addOpen && h(AddSheet,{...addHow,onClose:()=>{ if(addHow.startTyping && !savedNow.current) note(homeId,"form_closed"); setAddOpen(false);setAddBin(null);},onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx,presetBin:addBin})
   );
 }
 
