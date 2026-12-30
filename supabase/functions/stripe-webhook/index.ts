@@ -7,7 +7,6 @@ const WEBHOOK_SECRET = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
 const STRIPE_KEY     = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
 const RESEND_KEY     = Deno.env.get("RESEND_API_KEY") ?? "";
 const ADMIN_EMAIL    = "theatre4u1@gmail.com";
-const FROM_EMAIL     = "Theatre4u Alerts <hello@theatre4u.org>";
 
 const sb = createClient(SUPABASE_URL, SERVICE_KEY);
 
@@ -61,6 +60,12 @@ const IS_BINTROVE_PROJECT =
   (Deno.env.get("PROJECT_BRAND") || "").trim().toLowerCase() === "bintrove";
 const PROJECT_BRAND = IS_BINTROVE_PROJECT ? "bintrove" : "schools";
 
+// Name, sender and colors for the internal alerts to Bob (customers never get these). Schools alerts carry no
+// tag in the subject, so existing inbox searches keep working.
+const ALERT_BRAND = IS_BINTROVE_PROJECT
+  ? { name: "BinTrove",  tag: "BinTrove ", mark: "BinTrove",        from: "BinTrove Alerts <hello@bintrove.com>",   bar: "#0A5450", ink: "#ffffff", account: "Home" }
+  : { name: "Theatre4u", tag: "",          mark: "Theatre4u&trade;", from: "Theatre4u Alerts <hello@theatre4u.org>", bar: "#1a1200", ink: "#d4a843", account: "Program" };
+
 // Stripe moved current_period_end/start onto the subscription ITEM in recent API versions.
 // Read the subscription-level field first, then fall back to the first item.
 function periodEndsFromSub(sub: Record<string, unknown>): { start: number | null; end: number | null } {
@@ -108,26 +113,26 @@ async function sendPaymentAlert(params: {
   const statusColor = params.isFailed ? "#8c1a2a" : params.isRefund ? "#8b6914" : "#2d6e3a";
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f5f0e8;font-family:Arial,sans-serif">
 <div style="max-width:520px;margin:0 auto;background:#fff">
-  <div style="background:#1a1200;padding:18px 24px"><span style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#d4a843">${emoji} Theatre4u Payment Alert</span></div>
+  <div style="background:${ALERT_BRAND.bar};padding:18px 24px"><span style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:${ALERT_BRAND.ink}">${emoji} ${ALERT_BRAND.name} Payment Alert</span></div>
   <div style="padding:22px 24px">
     <div style="background:${bgColor};border:1.5px solid ${borderColor};border-radius:8px;padding:14px 18px;margin-bottom:18px">
       <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:${statusColor};margin-bottom:4px">${status}</div>
       <div style="font-size:28px;font-weight:700;color:#1a1200">${amount}</div>
     </div>
     <table cellpadding="6" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px">
-      <tr style="background:#f5f0e8"><td style="color:#666;width:100px;padding:7px 10px">Program</td><td style="font-weight:700;padding:7px 10px">${params.orgName}</td></tr>
+      <tr style="background:#f5f0e8"><td style="color:#666;width:100px;padding:7px 10px">${ALERT_BRAND.account}</td><td style="font-weight:700;padding:7px 10px">${params.orgName}</td></tr>
       <tr><td style="color:#666;padding:7px 10px">Email</td><td style="padding:7px 10px"><a href="mailto:${params.orgEmail}" style="color:#8b6914">${params.orgEmail}</a></td></tr>
       <tr style="background:#f5f0e8"><td style="color:#666;padding:7px 10px">Plan</td><td style="padding:7px 10px">${params.plan} · ${params.interval}</td></tr>
       <tr><td style="color:#666;padding:7px 10px">Event</td><td style="padding:7px 10px;font-size:12px;color:#888">${params.eventType}</td></tr>
     </table>
   </div>
-  <div style="padding:10px 24px;border-top:1px solid #e8e0d0;text-align:center;font-size:11px;color:#aaa">Theatre4u™ · Artstracker LLC</div>
+  <div style="padding:10px 24px;border-top:1px solid #e8e0d0;text-align:center;font-size:11px;color:#aaa">${ALERT_BRAND.mark} &middot; Artstracker LLC</div>
 </div></body></html>`;
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { "Authorization": `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: FROM_EMAIL, to: [ADMIN_EMAIL],
-      subject: `${emoji} ${status}: ${params.orgName} — ${amount} (${params.plan} ${params.interval})`, html }),
+    body: JSON.stringify({ from: ALERT_BRAND.from, to: [ADMIN_EMAIL],
+      subject: `${emoji} ${ALERT_BRAND.tag}${status}: ${params.orgName} — ${amount} (${params.plan} ${params.interval})`, html }),
   }).catch((e: Error) => console.error("sendPaymentAlert:", e.message));
 }
 
@@ -160,7 +165,7 @@ async function sendErrorAlert(subject: string, detail: string) {
   if (!RESEND_KEY) return;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:0;background:#f5f0e8;font-family:Arial,sans-serif">
 <div style="max-width:520px;margin:0 auto;background:#fff">
-  <div style="background:#1a1200;padding:18px 24px"><span style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#d4a843">&#x26A0;&#xFE0F; Stripe Webhook Alert</span></div>
+  <div style="background:${ALERT_BRAND.bar};padding:18px 24px"><span style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:${ALERT_BRAND.ink}">&#x26A0;&#xFE0F; ${ALERT_BRAND.tag}Stripe Webhook Alert</span></div>
   <div style="padding:22px 24px">
     <div style="background:#fdf0f0;border:1.5px solid #e8b4b4;border-radius:8px;padding:14px 18px;margin-bottom:16px">
       <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#8c1a2a;margin-bottom:6px">Needs attention</div>
@@ -169,12 +174,12 @@ async function sendErrorAlert(subject: string, detail: string) {
     <div style="font-size:13px;color:#444;line-height:1.6;white-space:pre-wrap;word-break:break-word">${detail}</div>
     <div style="font-size:12px;color:#888;margin-top:16px">Check the Stripe dashboard (Developers, then Webhooks) and the admin Billing dashboard.</div>
   </div>
-  <div style="padding:10px 24px;border-top:1px solid #e8e0d0;text-align:center;font-size:11px;color:#aaa">Theatre4u&trade; &middot; Artstracker LLC</div>
+  <div style="padding:10px 24px;border-top:1px solid #e8e0d0;text-align:center;font-size:11px;color:#aaa">${ALERT_BRAND.mark} &middot; Artstracker LLC</div>
 </div></body></html>`;
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { "Authorization": `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: FROM_EMAIL, to: [ADMIN_EMAIL], subject: `⚠️ Stripe webhook: ${subject}`, html }),
+    body: JSON.stringify({ from: ALERT_BRAND.from, to: [ADMIN_EMAIL], subject: `⚠️ ${ALERT_BRAND.tag}Stripe webhook: ${subject}`, html }),
   }).catch((e: Error) => console.error("sendErrorAlert:", e.message));
 }
 
