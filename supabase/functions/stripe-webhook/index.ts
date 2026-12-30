@@ -159,6 +159,8 @@ async function netOfDiscount(sub: Record<string, any>, baseCents: number): Promi
   } catch { return baseCents; }
 }
 
+const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 // Internal alert to the admin when the webhook itself errors or cannot provision a paying
 // customer. These are silent failures otherwise (only console-logged), so they get an email.
 async function sendErrorAlert(subject: string, detail: string) {
@@ -517,7 +519,13 @@ Deno.serve(async (req: Request) => {
           }
         }
 
-        const org = await findOrg(customerId, customerEmail, clientRef || undefined);
+        let org = await findOrg(customerId, customerEmail, clientRef || undefined);
+        // The app sends the account's own id with every BinTrove purchase, so finding nothing is often just a
+        // failed read. Look once more before telling Bob that someone paid and got no plan.
+        if (!org && IS_BINTROVE_PROJECT) {
+          await new Promise((r) => setTimeout(r, 2000));
+          org = await findOrg(customerId, customerEmail, clientRef || undefined);
+        }
 
         await logPayment({ stripe_event_id: eventId, stripe_event_type: eventType,
           stripe_customer_id: customerId, stripe_subscription_id: subscriptionId,
@@ -571,8 +579,21 @@ Deno.serve(async (req: Request) => {
             `A subscription checkout completed (${eventId}) but price ${priceId} is not in PRICE_TO_PLAN, so the org was not upgraded. Customer ${customerId} / ${customerEmail}. Add the price mapping and provision manually.`);
         } else if (!org) {
           console.error("No org found for customer:", customerId, customerEmail);
-          await sendErrorAlert("paid subscription with no matching org",
-            `A subscription checkout completed (${eventId}) for plan ${planInfo.plan} ${planInfo.interval} but no org matched customer ${customerId} / ${customerEmail}. The customer paid but was not provisioned. Provision manually.`);
+          if (homeInfo) {
+            const buyer = ((data.customer_details as Record<string, unknown>)?.name ?? "") as string;
+            await sendErrorAlert("someone paid for a BinTrove plan but has no matching account",
+              escapeHtml(`${buyer ? buyer + ", " : ""}${customerEmail || "no email given"}, paid $${(subAmountCents / 100).toFixed(2)} for the ${homeInfo.home_plan} plan (${homeInfo.interval}). We couldn't find a BinTrove account with that email${clientRef ? `, and the account the payment named (${clientRef}) wasn't found` : ""}, so the plan is not on.
+
+What to do: ask them which email they sign in to BinTrove with. Then have the plan turned on for that account, or cancel and refund it in Stripe. Until then they keep being charged.
+
+To turn it on: home_plan ${homeInfo.home_plan}, subscription_status active, stripe_customer_id ${customerId}, stripe_subscription_id ${subscriptionId}${periodEnd ? `, plan_expires_at ${new Date(periodEnd * 1000).toISOString()}` : ""}.
+
+In Stripe: https://dashboard.stripe.com/subscriptions/${subscriptionId}
+Event: ${eventId}`));
+          } else if (planInfo) {
+            await sendErrorAlert("paid subscription with no matching org",
+              `A subscription checkout completed (${eventId}) for plan ${planInfo.plan} ${planInfo.interval} but no org matched customer ${customerId} / ${customerEmail}. The customer paid but was not provisioned. Provision manually.`);
+          }
         }
         break;
       }

@@ -40,7 +40,7 @@ const buy = (price, email) => ({ id: "cs_1", mode: "subscription", customer: "cu
 const EVENTS = (price, vertical) => [
   ["renewal", "invoice.paid", invoice(lineNew(price)), [org(vertical)]],
   ["failed payment", "invoice.payment_failed", invoice(lineNew(price)), [org(vertical)]],
-  ["payment that hits a problem", "checkout.session.completed", buy(price, "nobody@example.com"), []],
+  ["plan bought with no account", "checkout.session.completed", buy(price, "nobody@example.com"), []],
 ];
 async function check(brand, other, price, vertical, sender, tag) {
   for (const [name, type, object, accounts] of EVENTS(price, vertical)) {
