@@ -67,6 +67,7 @@ async function run(browser, phone) {
   ok(!t.calls.some(x => x.action === 'change'), `${w}: looking at a price charges nothing`); await t.shot('confirm', 'text=You pay $57 today.'); ok(!await sideways(t.page), `${w}, paying: no sideways scroll`);
   await t.page.getByRole('button', { name: 'Keep my plan' }).click(); ok(!t.calls.some(x => x.action === 'change'), `${w}: "Keep my plan" charges nothing`);
   await t.page.getByRole('button', { name: 'Choose Home', exact: true }).nth(1).click(); await t.page.getByRole('button', { name: 'Pay $57 and switch' }).dblclick(); await t.page.getByText("You're now on Home, $59 a year.").waitFor(); await t.page.waitForTimeout(300);
+  { const menu = await t.page.locator('.sidebar').evaluate(e => e.textContent); ok(/Home Plan/.test(menu) && !/Starter Plan/.test(menu), `${w}, switched: the menu shows the new plan without a reload`, menu.slice(0, 80)); }
   const ch = t.calls.filter(x => x.action === 'change'); ok(ch.length === 1 && ch[0].plan === 'home' && ch[0].interval === 'annual' && ch[0].due_cents === 5700 && ch[0].at === NOW, `${w}: a double tap switches once, at the price shown`, ch);
   ok(/YOUR PLAN\s+Home\s+\$59 a year/.test(await t.text()), `${w}: the page shows the new plan`); ok(!t.errors.length, `${w}, paying: no page errors`, t.errors); await t.ctx.close();
 

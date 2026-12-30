@@ -28,8 +28,8 @@ const fmtCap = (n) => (n === Infinity || n === null ? "Unlimited" : n);
 
 // Someone a home is shared with: whose home this is, and their own sign-in. Nothing here can change
 // the owner's plan, billing or account, so none of the owner's cards below are shown to them.
-export function BinTroveAccount({ user, org, hasOwnHome = false, arrival = "" }) {
-  return org?._isMember ? <GuestAccount user={user} org={org} hasOwnHome={hasOwnHome} /> : <OwnerAccount user={user} org={org} arrival={arrival} />;
+export function BinTroveAccount({ user, org, setOrg, hasOwnHome = false, arrival = "" }) {
+  return org?._isMember ? <GuestAccount user={user} org={org} hasOwnHome={hasOwnHome} /> : <OwnerAccount user={user} org={org} setOrg={setOrg} arrival={arrival} />;
 }
 
 const accountWrap = { maxWidth: 820, margin: "0 auto", padding: "8px 4px 40px", color: INK, fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" };
@@ -60,7 +60,7 @@ function GuestAccount({ user, org, hasOwnHome }) {
   );
 }
 
-function OwnerAccount({ user, org, arrival }) {
+function OwnerAccount({ user, org, setOrg, arrival }) {
   const paid = usePaidPlan(org); // only for a home with a subscription
   const plan = paid.info?.plan || org?.home_plan || "free";
   const def = BINTROVE_PLANS_DEF[plan] || BINTROVE_PLANS_DEF.free;
@@ -184,7 +184,7 @@ function OwnerAccount({ user, org, arrival }) {
         </div>
       )}
 
-      {arrival ? null : paid.has ? <ChangePlan paid={paid} cardStyle={card} /> : plan !== "home_plus" && (
+      {arrival ? null : paid.has ? <ChangePlan paid={paid} cardStyle={card} onChanged={(id) => setOrg?.((o) => (o?.id === org.id ? { ...o, home_plan: id } : o))} /> : plan !== "home_plus" && (
         <div style={card}>
           <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>Need more room?</div>
           <div style={{ color: MUT, fontSize: 14, marginBottom: 16 }}>Pay by the year or by the month. More bins, more items, household sharing.</div>

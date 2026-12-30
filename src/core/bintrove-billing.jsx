@@ -80,7 +80,7 @@ function AfterCancel({ info }) {
   );
 }
 
-export function ChangePlan({ paid, cardStyle }) {
+export function ChangePlan({ paid, cardStyle, onChanged }) {
   const [pick, setPick] = useState(null); // the move being looked at, with its price once Stripe answers
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -107,7 +107,7 @@ export function ChangePlan({ paid, cardStyle }) {
     setBusy(true); setErr("");
     const d = await ask({ action: "change", plan: pick.plan, interval: pick.interval, due_cents: pick.due_cents, at: pick.at });
     setBusy(false);
-    if (d.ok) { setDone(`You're now on ${name(pick)}, ${money(pick.amount_cents)} ${each(pick.interval)}.`); paid.load(); return; }
+    if (d.ok) { setDone(`You're now on ${name(pick)}, ${money(pick.amount_cents)} ${each(pick.interval)}.`); paid.load(); onChanged?.(pick.plan); return; } // the menu shows the plan too
     // Look the price up again before another try. Stripe repeats its first answer to an identical request,
     // so a card that has since been fixed would be refused again.
     setErr(d.message); setPick(null);
