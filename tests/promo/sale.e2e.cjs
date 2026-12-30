@@ -138,17 +138,24 @@ async function plans(p) {
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, `BinTrove ${url} ${phone ? 'phone' : 'computer'}: bar shows, no sideways scroll or errors`, errors);
     await shot(page, `bt${url === '/' ? '-home' : '-holiday'}-${phone ? 'phone' : 'computer'}`); await ctx.close();
   }
-  for (const [name, org, at, on] of [['Free home', {}, DURING, true], ['Paying home', { home_plan: 'starter', stripe_subscription_id: 'sub_1' }, DURING, false], ['Free home after the sale', {}, AFTER, false]]) {
+  const MOVE = '8x2bJ0eF39lp61B92PgA80m', MONTHLY = ['4gM6oG8gF0OT1Ll92PgA80n', '8x28wO2WlfJNblV6UHgA80o', '00w3cubsRbtxcpZ2ErgA80p'];
+  for (const [name, org, at, on] of [['Free home', {}, DURING, true], ['Free home after the sale', {}, AFTER, false]]) {
     const { ctx, page, errors } = await open(browser, { brand: 'bintrove', org, at });
     await page.getByRole('button', { name: /^(👤\s*)?Account$/ }).first().click(); await page.getByText('Need more room?').waitFor();
-    const l = await links(page), t = await body(page), yearly = l.filter(x => !x.includes('8x2bJ0eF39lp61B92PgA80m'));
-    check(yearly.length === (name === 'Paying home' ? 2 : 3) && yearly.every(x => (codeOf(x) === 'BINNEW20') === on), `BinTrove ${name}: yearly links ${on ? 'carry' : 'do not carry'} the code`, l);
-    // Move pass: free homes only (a subscriber would pay for nothing), never with a sale code.
-    const move = l.filter(x => x.includes('8x2bJ0eF39lp61B92PgA80m'));
-    check(move.length === (name === 'Paying home' ? 0 : 1) && /Moving soon/.test(t) === !!move.length && move.every(x => !codeOf(x)), `BinTrove ${name}: Move pass ${move.length ? 'offered' : 'not offered'}`, move);
+    const l = await links(page), t = await body(page), monthly = l.filter(x => MONTHLY.some(m => x.includes(m))), move = l.filter(x => x.includes(MOVE)), yearly = l.filter(x => !move.includes(x) && !monthly.includes(x));
+    check(yearly.length === 3 && yearly.every(x => (codeOf(x) === 'BINNEW20') === on), `BinTrove ${name}: yearly links ${on ? 'carry' : 'do not carry'} the code`, l);
+    check(monthly.length === 3 && monthly.every(x => !codeOf(x) && x.includes('client_reference_id=' + ME)), `BinTrove ${name}: monthly links carry the account and never the code`, l);
+    check(['$3 a month', '$7 a month', '$10 a month'].every(x => t.includes(x)), `BinTrove ${name}: monthly prices shown`);
+    check(move.length === 1 && /Moving soon/.test(t) && !codeOf(move[0]), `BinTrove ${name}: Move pass offered, no code`, move);
     check(['$19.20', '$47.20', '$71.20'].every(x => t.includes(x)) === on, `BinTrove ${name}: sale prices ${on ? 'shown' : 'hidden'}`);
-    if (on) { await page.getByText('New Year: 20% off your first year.').scrollIntoViewIfNeeded(); await shot(page, 'bt-plans'); }
+    if (on) { await page.getByText('New Year: 20% off your first year on yearly plans.').scrollIntoViewIfNeeded(); await shot(page, 'bt-plans'); }
     check(!errors.length, `BinTrove ${name}: no page errors`, errors); await ctx.close();
+  }
+  { // a home that already pays must never be sent to a second checkout, even when its billing details don't load
+    const { ctx, page, errors } = await open(browser, { brand: 'bintrove', org: { home_plan: 'starter', stripe_subscription_id: 'sub_1' } });
+    await page.getByRole('button', { name: /^(👤\s*)?Account$/ }).first().click(); await page.getByRole('button', { name: 'Manage or cancel' }).waitFor(); await page.waitForTimeout(500);
+    check(!(await links(page)).length && !/Moving soon/.test(await body(page)), 'BinTrove paying home: no checkout links at all', await links(page));
+    check(!errors.length, 'BinTrove paying home: no page errors', errors); await ctx.close();
   }
   await browser.close(); console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

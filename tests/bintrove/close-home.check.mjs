@@ -86,6 +86,7 @@ ok(w.order[0] === "cancel sub1", "and before anything else", w.order);
 for (const [what, opts] of [["Stripe is down", { stripeDown: true }], ["the cancel fails", { cancelFails: true }], ["there is no Stripe key", { key: "" }]]) {
   w = world({ orgs: paid(), subs: { sub1: sub("sub1", "cus") }, ...opts }); r = await w.close(); ok(r.status === 502 && w.org().account_status === "active" && w.org().inventory_share_token === "tok" && w.org().home_plan === "starter", what + ": the account stays open, and says so");
 }
+w = world({ orgs: paid({ stripe_subscription_id: null }), subs: { m: sub("m", "cus", "price_1Us4raBRkceXoRsJBdDiCYMs") } }); r = await w.close(); ok(r.ok && w.subs.m.status === "canceled" && !/yearly/.test(w.mail[0].html), "so is a monthly plan");
 w = world({ orgs: paid(), subs: { sub1: sub("sub1", "cus", STARTER, "canceled") } }); r = await w.close(); ok(r.ok, "already canceled: closes");
 w = world({ orgs: paid() }); r = await w.close(); ok(r.ok, "Stripe no longer knows it: closes");
 w = world({ orgs: paid({ stripe_subscription_id: null }), subs: { s2: sub("s2", "cus", STARTER, "past_due"), school: sub("school", "cus", "price_school"), else: sub("else", "cus9") } }); r = await w.close();

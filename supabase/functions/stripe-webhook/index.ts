@@ -39,12 +39,15 @@ const PRICE_TO_PLAN: Record<string, { plan: string; interval: string; allVertica
   "price_1TfrzPBRkceXoRsJ3OXj3Kg7": { plan: "district_l", interval: "annual",  allVerticals: true },
 };
 
-// BinTrove (home-inventory) annual prices → home_plan. Sets orgs.home_plan ONLY (never the school `plan`).
+// BinTrove (home-inventory) prices → home_plan. Sets orgs.home_plan ONLY (never the school `plan`).
 // Additive: these IDs are not in PRICE_TO_PLAN and school prices are not here, so school billing is untouched.
 const PRICE_TO_HOME: Record<string, { home_plan: string; interval: string }> = {
   "price_1UPn5uBRkceXoRsJ1KDkvxb9": { home_plan: "starter",   interval: "annual" }, // $24/yr
   "price_1UPn6fBRkceXoRsJCKN8IGLT": { home_plan: "home",      interval: "annual" }, // $59/yr
   "price_1UPn6UBRkceXoRsJTZUcCOOg": { home_plan: "home_plus", interval: "annual" }, // $89/yr
+  "price_1Us4raBRkceXoRsJBdDiCYMs": { home_plan: "starter",   interval: "monthly" }, // $3/mo
+  "price_1Us4raBRkceXoRsJmFgiGE7T": { home_plan: "home",      interval: "monthly" }, // $7/mo
+  "price_1Us4rbBRkceXoRsJb9hkblu7": { home_plan: "home_plus", interval: "monthly" }, // $10/mo
 };
 
 // Which project is this webhook deployed in? BinTrove runs on its own Supabase project
@@ -278,7 +281,10 @@ async function sendReceiptEmail(inv: Record<string, any>, toEmail: string, B: WB
     const paidAt  = (inv.status_transitions?.paid_at ?? inv.created ?? Math.floor(Date.now() / 1000)) as number;
     const dateStr = new Date(paidAt * 1000).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/Los_Angeles" });
     const number  = (inv.number ?? "") as string;
-    const lineDesc = (inv.lines?.data?.[0]?.description ?? `${B.plain} ${B.planLabel}`) as string;
+    // A BinTrove plan change lists the credit for the old plan first. The receipt names the new plan instead.
+    const lines = (inv.lines?.data ?? []) as Record<string, any>[];
+    const line  = (IS_BINTROVE_PROJECT && inv.billing_reason === "subscription_update" ? lines.find((l) => l.amount > 0) : null) ?? lines[0];
+    const lineDesc = (line?.description ?? `${B.plain} ${B.planLabel}`) as string;
     const hosted  = (inv.hosted_invoice_url ?? "") as string;
     const pdf     = (inv.invoice_pdf ?? "") as string;
     const btn = (href: string, label: string, solid: boolean) =>
@@ -333,24 +339,30 @@ async function verifyStripeSignature(payload: string, sigHeader: string, secret:
   }
 }
 
-async function findOrg(customerId?: string, email?: string, orgId?: string): Promise<{ id: string; name: string; email: string; vertical: string; org_type?: string; signup_domain?: string } | null> {
+async function findOrg(customerId?: string, email?: string, orgId?: string): Promise<{ id: string; name: string; email: string; vertical: string; org_type?: string; signup_domain?: string; stripe_subscription_id?: string | null } | null> {
   try {
     if (orgId) {
-      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain").eq("id", orgId).single();
+      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain,stripe_subscription_id").eq("id", orgId).single();
       if (data) return data;
     }
     if (customerId) {
-      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain").eq("stripe_customer_id", customerId).single();
+      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain,stripe_subscription_id").eq("stripe_customer_id", customerId).single();
       if (data) return data;
     }
     if (email) {
-      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain").eq("email", email.toLowerCase().trim()).single();
+      const { data } = await sb.from("orgs").select("id,name,email,vertical,org_type,signup_domain,stripe_subscription_id").eq("email", email.toLowerCase().trim()).single();
       if (data) return data;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+// True when a BinTrove home has moved on to a different subscription, so news about an old one must not
+// change the plan it pays for now. Schools are unaffected.
+function notCurrentHomePlan(org: { stripe_subscription_id?: string | null }, subscriptionId: string): boolean {
+  return IS_BINTROVE_PROJECT && !!org.stripe_subscription_id && org.stripe_subscription_id !== subscriptionId;
 }
 
 async function logPayment(params: Record<string, unknown>) {
@@ -531,9 +543,15 @@ Deno.serve(async (req: Request) => {
         // silently left on free.
         if (!homeInfo && IS_BINTROVE_PROJECT && meta?.home_plan &&
             ["starter","home","home_plus"].includes(meta.home_plan)) {
-          homeInfo = { home_plan: meta.home_plan, interval: "annual" };
+          homeInfo = { home_plan: meta.home_plan, interval: meta.interval === "monthly" ? "monthly" : "annual" };
         }
         if (org && homeInfo) {
+          // Buying again starts a second subscription, and the first keeps charging. The Account page never
+          // offers that to a paying home, but an old tab or a saved link could, so Bob hears about it.
+          if (org.stripe_subscription_id && org.stripe_subscription_id !== subscriptionId) {
+            await sendErrorAlert("BinTrove home may be paying for two plans",
+              `Account ${org.id} (${org.email}) bought ${homeInfo.home_plan} ${homeInfo.interval} as ${subscriptionId}, but already had ${org.stripe_subscription_id}. The new plan is on. Check the old one in Stripe, and cancel and refund it if it is still active.`);
+          }
           // BinTrove home subscription → set home_plan ONLY; never touch the school `plan`/verticals/points.
           await sb.from("orgs").update({
             home_plan: homeInfo.home_plan,
@@ -600,7 +618,7 @@ Deno.serve(async (req: Request) => {
           if (planInfo?.allVerticals) updates.verticals_enabled = ALL_VERTICALS;
           const homeInfo = priceId ? PRICE_TO_HOME[priceId] : undefined;
           if (homeInfo) updates.home_plan = homeInfo.home_plan; // BinTrove: sync home_plan; school `plan` untouched
-          await sb.from("orgs").update(updates).eq("id", org.id);
+          if (!notCurrentHomePlan(org, subscriptionId)) await sb.from("orgs").update(updates).eq("id", org.id);
         }
         break;
       }
@@ -618,7 +636,9 @@ Deno.serve(async (req: Request) => {
           stripe_created_at: event.created ? new Date((event.created as number) * 1000).toISOString() : null });
 
         const delHome = (() => { const pid = extractPriceId(data); return pid ? PRICE_TO_HOME[pid] : undefined; })();
-        if (org && delHome) {
+        if (org && delHome && notCurrentHomePlan(org, data.id as string)) {
+          console.log("stripe-webhook: an old BinTrove plan ended, the current one stays", { eventId, orgId: org.id });
+        } else if (org && delHome) {
           // BinTrove home subscription canceled → home_plan back to free; school plan/verticals untouched.
           await sb.from("orgs").update({
             home_plan: "free", subscription_status: "canceled",
@@ -650,6 +670,8 @@ Deno.serve(async (req: Request) => {
       case "invoice.payment_succeeded": {
         const customerId = (data.customer ?? "") as string;
         const isRenewal  = data.billing_reason === "subscription_cycle";
+        // A BinTrove home moving to a bigger or yearly plan is charged the difference right away (home-plan).
+        const isUpgrade  = IS_BINTROVE_PROJECT && data.billing_reason === "subscription_update" && ((data.total ?? 0) as number) > 0;
         const total      = (data.total ?? 0) as number;
         const org        = await findOrg(customerId);
 
@@ -666,13 +688,13 @@ Deno.serve(async (req: Request) => {
           org ? brandForOrg(org) : DEFAULT_WBRAND,
         );
 
-        if (!isRenewal) break;
+        if (!isRenewal && !isUpgrade) break;
 
         await logPayment({ stripe_event_id: eventId, stripe_event_type: eventType,
           stripe_customer_id: customerId, stripe_subscription_id: data.subscription,
           stripe_invoice_id: data.id, stripe_payment_intent: data.payment_intent,
           amount_cents: total, currency: "usd", status: "succeeded",
-          description: "Subscription renewal",
+          description: isUpgrade ? "Plan change" : "Subscription renewal",
           customer_email: data.customer_email, org_id: org?.id ?? null, org_name: org?.name ?? null,
           period_start: data.period_start ? new Date((data.period_start as number) * 1000).toISOString() : null,
           period_end: data.period_end ? new Date((data.period_end as number) * 1000).toISOString() : null,
@@ -681,7 +703,7 @@ Deno.serve(async (req: Request) => {
         if (org) {
           if (total >= 15000) { try { await sb.rpc("award_milestone_points", { p_org_id: org.id, p_type: "annual_renewal_bonus", p_amount: 300, p_desc: "Annual renewal bonus" }); } catch (_) {} }
           await sendPaymentAlert({ eventType, orgName: org.name, orgEmail: org.email,
-            plan: "renewal", interval: "", amountCents: total });
+            plan: isUpgrade ? "plan change" : "renewal", interval: "", amountCents: total });
         }
         break;
       }

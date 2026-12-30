@@ -9,7 +9,7 @@ import { EM } from "./messages.js";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey, getRefCode, isDemoMode, fmt$, parseCSV, autoMatch, postShareText, resizeImg, fbShare, getPointsName, itemShareUrl, itemShareText, CSV_FIELDS, uid } from "./helpers.js";
 import { AuthOverlay, GoogleProfileSetup } from "./auth.jsx";
-import { STRIPE_LINKS, stripeLink, PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
+import { STRIPE_LINKS, stripeLink, PLANS_DEF, BINTROVE_PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
 import { UpgradePrompt, UpgradePlans } from "./billing.jsx";
 import { CAT_GFX, CATS, CAT, CAT_MAP, CONDS, SIZES, AVAIL, MKT, setCustomCats, customCatsFor, getCatsMerged, setOrgLabels, vLabelOf, vIconOf, catLabelOf } from "./inventory.js";
 import { AdminHub, DistrictDashboard, SchoolCoordinatorDashboard } from "./admin.jsx";
@@ -29,6 +29,7 @@ import { saveScan, takeScan } from "./bintrove-scan.js";
 import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
+import { usePlanArrival } from "./bintrove-arrival.js";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { JoinHome } from "./bintrove-sharing.jsx";
 import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
@@ -286,6 +287,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const planArrival = usePlanArrival({ enabled: IS_BINTROVE && loaded && !demoStore, user, org, setOrg });
+
   // ── Detect post-Stripe-payment redirect and refresh org plan ────────────────
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState("");
   const [billingPaused, setBillingPaused] = useState(false); // admin kill-switch (site_content global/billing_paused)
@@ -409,7 +412,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             id:user.id, name:homeName, email:user.email, director_name:nm||null,
             type:"", phone:"", location:"", bio:"",
             kind:"home", home_plan:"free", vertical:"home", verticals_enabled:["home"], org_type:"home",
-            terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
+            terms_accepted_at:new Date().toISOString(), terms_version:"2026-12",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
@@ -1117,7 +1120,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 <div style={{marginTop:8,display:"flex",alignItems:"center",gap:6}}>
                   {/* In a home someone shares with me, its plan isn't mine to see or change. */}
                   <span style={{display:IS_BINTROVE&&org?._isMember?"none":undefined,padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
-                    {plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
+                    {IS_BINTROVE?(BINTROVE_PLANS_DEF[org?.home_plan]||BINTROVE_PLANS_DEF.free).label+" Plan":plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
                   </span>
                   {IS_ARTSTRACKER && org?.vertical && (
                     <span style={{padding:"2px 8px",background:"rgba(212,168,67,.15)",color:"var(--goldink)",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1,display:"inline-flex",alignItems:"center",gap:4}}>
@@ -1242,7 +1245,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                       ❓ Help & Tutorials
                     </a>
                   )}
-                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&org?._isMember)&&(
+                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&(org?._isMember||org?.home_plan==="home_plus"))&&(
                     <button className="btn btn-sm btn-full" style={{background:"linear-gradient(135deg,var(--gold),var(--amber))",border:"none",color:"#1a0f00",fontSize:13,fontWeight:800,padding:"9px 12px",letterSpacing:.2}} onClick={()=>nav(IS_BINTROVE?"profile":"settings")}>
                       ⭐ Upgrade Plan
                     </button>
@@ -1414,8 +1417,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="reports"     && <Reports     items={activeSchool ? schoolItems : vItems} plan={plan} org={viewOrg} userId={org?.id || user?.id} userEmail={user?.email}/>}
                   {page==="funding"     && <FundingPage userId={org?.id || user?.id} org={viewOrg} plan={plan}/>}
                   {page==="prop28"      && <Prop28Page  userId={org?.id || user?.id} org={viewOrg} onNav={nav}/>}
-                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
-              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
+                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
+              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
                   {page==="district"    && (plan==="district" || ownsDistrict || facDistrict) && <DistrictDashboard user={user} plan={plan} onSwitchSchool={switchSchool} isFacilitator={!!facDistrict}/>}
                   {page==="myschool"    && isCoord && <SchoolCoordinatorDashboard user={user} onSwitchSchool={switchSchool}/>}
                   {page==="facschools"  && facDistrict && (

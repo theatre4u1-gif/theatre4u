@@ -266,7 +266,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
   for (const home_plan of ["free", "home"])
     run("BinTrove · close my account, then reopen · " + home_plan, { items: 2, org: { home_plan, account_status: "active" } }, async (t, ok) => {
       await toClose(t); await t.page.waitForTimeout(300); const go = t.page.getByTestId("bt-close-panel").getByRole("button", { name: "Close my account" });
-      ok(/yearly plan is canceled/.test(await t.page.getByTestId("bt-close-panel").innerText()) === (home_plan === "home"), "says what happens to a paid plan, only if there is one"); await t.shot("close-" + home_plan);
+      ok(/paid plan is canceled/.test(await t.page.getByTestId("bt-close-panel").innerText()) === (home_plan === "home"), "says what happens to a paid plan, only if there is one"); await t.shot("close-" + home_plan);
       ok(await go.isDisabled(), "can't be pressed by accident"); await t.page.getByLabel("Type CLOSE to confirm").fill("clos"); ok(await go.isDisabled(), "nor with half the word");
       await t.page.getByLabel("Type CLOSE to confirm").fill("close"); await go.click(); await t.page.getByTestId("bt-closed-now").waitFor();
       ok(/January 25, 2027/.test(await t.page.getByTestId("bt-closed-now").innerText()), "says the day everything goes"); ok(t.log.closes[0][0] === HOME && t.log.closes[0][1].confirm === "CLOSE" && !("org_id" in t.log.closes[0][1]), "asks BinTrove's own project", t.log.closes);
