@@ -67,6 +67,7 @@ async function run(browser, phone) {
   ok(!t.calls.some(x => x.action === 'change'), `${w}: looking at a price charges nothing`); await t.shot('confirm', 'text=You pay $57 today.'); ok(!await sideways(t.page), `${w}, paying: no sideways scroll`);
   await t.page.getByRole('button', { name: 'Keep my plan' }).click(); ok(!t.calls.some(x => x.action === 'change'), `${w}: "Keep my plan" charges nothing`);
   await t.page.getByRole('button', { name: 'Choose Home', exact: true }).nth(1).click(); await t.page.getByRole('button', { name: 'Pay $57 and switch' }).dblclick(); await t.page.getByText("You're now on Home, $59 a year.").waitFor(); await t.page.waitForTimeout(300);
+  { const menu = await t.page.locator('.sidebar').evaluate(e => e.textContent); ok(/Home Plan/.test(menu) && !/Starter Plan/.test(menu), `${w}, switched: the menu shows the new plan without a reload`, menu.slice(0, 80)); }
   const ch = t.calls.filter(x => x.action === 'change'); ok(ch.length === 1 && ch[0].plan === 'home' && ch[0].interval === 'annual' && ch[0].due_cents === 5700 && ch[0].at === NOW, `${w}: a double tap switches once, at the price shown`, ch);
   ok(/YOUR PLAN\s+Home\s+\$59 a year/.test(await t.text()), `${w}: the page shows the new plan`); ok(!t.errors.length, `${w}, paying: no page errors`, t.errors); await t.ctx.close();
 
@@ -94,8 +95,24 @@ async function run(browser, phone) {
   t = await open(browser, { phone, fn: () => STARTER }); subscribe(); await t.page.evaluate(() => window.dispatchEvent(new Event('focus'))); await t.page.getByText('Change your plan').waitFor();
   ok(!(await t.checkouts()).length, `${w}: a tab left open from before the purchase drops its checkout links when it's used again`); await t.ctx.close();
 
+  for (const [name, extra] of [['a plan that renews', {}], ['yearly Home Plus that is ending', { plan: 'home_plus', interval: 'annual', amount_cents: 8900, ends_at: END, moves: [] }]]) {
+    t = await open(browser, { phone, org: { home_plan: extra.plan || 'starter', stripe_subscription_id: 'sub_1' }, fn: () => ({ ...STARTER, ...extra }) });
+    ok(await t.page.getByTestId('bt-paid-plan').locator('b').count() === 1 && !await t.page.getByTestId('bt-change-after-cancel').count(), `${w}, ${name}: no line about changing after canceling`); await t.ctx.close();
+  }
   t = await open(browser, { phone, org: { home_plan: 'starter', stripe_subscription_id: 'sub_1' }, fn: () => ({ ...STARTER, ends_at: END, moves: [] }) });
+  ok(await t.page.getByTestId('bt-change-after-cancel').count() === 1 && !await sideways(t.page), `${w}, canceled: says how to change plans`);
   ok(/canceled and ends on March 2, 2027/.test(await t.text()) && !(await t.checkouts()).length && !/Change your plan/.test(await t.text()), `${w}, canceled: shows the last day`); await t.shot('canceled', '[data-testid=bt-paid-plan]'); await t.ctx.close();
+  for (const [plan, interval, words] of [
+    ['starter', 'monthly', 'Want a bigger plan, or to pay yearly before then? Press the button below and turn your plan back on. Those choices will then show on this page.'],
+    ['home', 'monthly', 'Want a bigger plan, or to pay yearly before then? Press the button below and turn your plan back on. Those choices will then show on this page. For a smaller plan, wait until this one ends, then pick it.'],
+    ['home_plus', 'monthly', 'Want to pay yearly before then? Press the button below and turn your plan back on. That choice will then show on this page. For a smaller plan, wait until this one ends, then pick it.'],
+    ['starter', 'annual', 'Want a bigger plan before then? Press the button below and turn your plan back on. Those choices will then show on this page. To pay monthly, wait until this one ends, then pick it.'],
+    ['home', 'annual', 'Want a bigger plan before then? Press the button below and turn your plan back on. That choice will then show on this page. For a smaller plan, or to pay monthly, wait until this one ends, then pick it.'],
+  ]) {
+    t = await open(browser, { phone, org: { home_plan: plan, stripe_subscription_id: 'sub_1' }, fn: () => ({ ...STARTER, plan, interval, ends_at: END, moves: [] }) });
+    const said = await t.page.getByTestId('bt-change-after-cancel').innerText(); ok(said === words, `${w}, canceled ${plan} ${interval}: the right advice`, said);
+    if (plan === 'home' && interval === 'monthly') await t.shot('canceled-home', '[data-testid=bt-paid-plan]'); await t.ctx.close();
+  }
   t = await open(browser, { phone, org: { home_plan: 'home', stripe_subscription_id: 'sub_1' }, fn: () => 'down' });
   ok(/couldn't load your billing details/.test(await t.text()) && !(await t.checkouts()).length && /YOUR PLAN\s+Home/.test(await t.text()), `${w}, billing can't be reached: says so and offers no second checkout`); await t.ctx.close();
   t = await open(browser, { phone, org: { home_plan: 'home_plus' } }); ok(!(await t.checkouts()).length && !t.calls.length, `${w}, gifted Home Plus: nothing to buy, as before`); await t.ctx.close();

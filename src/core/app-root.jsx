@@ -30,6 +30,7 @@ import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { usePlanArrival } from "./bintrove-arrival.js";
+import { BinsAndItems } from "./bintrove-nav.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { JoinHome } from "./bintrove-sharing.jsx";
 import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
@@ -1200,12 +1201,12 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                          : n.community ? {color: page===n.id ? undefined : "rgba(82,153,224,.85)"}
                          : {}}>
                     <span className="sb-ico">{n.admin ? "🔧" : n.district ? "🏢" : n.ico}</span>
-                    <span>{n.label}</span>
+                    {IS_BINTROVE && n.id==="inventory" ? <span><span>{n.label}</span><BinsAndItems orgId={org?.id} items={items.length} page={page}/></span> : <span>{n.label}</span>}
                     {n.admin && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(212,168,67,.2)",color:"var(--goldink)",borderRadius:4,fontWeight:700,letterSpacing:1}}>ADMIN</span>}
                     {n.district && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(66,165,245,.2)",color:"#42a5f5",borderRadius:4,fontWeight:700,letterSpacing:1}}>DIST</span>}
                     {n.id==="messages"   && unreadCount>0    && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{unreadCount}</span>}
                     {n.id==="requests"   && pendingReqCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{pendingReqCount}</span>}
-                    {n.id==="inventory"  && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
+                    {n.id==="inventory"  && !IS_BINTROVE && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
                     {n.id==="inventory"  && pendingReviewCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}} title="Submissions awaiting your approval">{pendingReviewCount} to review</span>}
                     {n.id==="marketplace"&& listed>0       && <span className="sb-badge">{listed}</span>}
                     {n.id==="productions"&& <span className="sb-badge" style={{background:"rgba(212,168,67,.2)",color:"var(--goldink)"}}>{getVertical(curVertical)?.icon || "🎭"}</span>}
@@ -1417,8 +1418,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="reports"     && <Reports     items={activeSchool ? schoolItems : vItems} plan={plan} org={viewOrg} userId={org?.id || user?.id} userEmail={user?.email}/>}
                   {page==="funding"     && <FundingPage userId={org?.id || user?.id} org={viewOrg} plan={plan}/>}
                   {page==="prop28"      && <Prop28Page  userId={org?.id || user?.id} org={viewOrg} onNav={nav}/>}
-                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
-              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
+                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} setOrg={setOrg} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
+              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} setOrg={setOrg} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
                   {page==="district"    && (plan==="district" || ownsDistrict || facDistrict) && <DistrictDashboard user={user} plan={plan} onSwitchSchool={switchSchool} isFacilitator={!!facDistrict}/>}
                   {page==="myschool"    && isCoord && <SchoolCoordinatorDashboard user={user} onSwitchSchool={switchSchool}/>}
                   {page==="facschools"  && facDistrict && (

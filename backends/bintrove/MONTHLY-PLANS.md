@@ -11,14 +11,14 @@ Starter $3, Home $7 and Home Plus $10 a month, beside the yearly $24, $59 and $8
 - The monthly prices are on their own Stripe products. BINNEW20 is limited to the yearly product, so it can't discount them, and the monthly links don't accept codes.
 
 ## In Stripe (live, created Dec 29, 2026)
-| Plan | Product | Price | Payment link (created switched off) |
+| Plan | Product | Price | Payment link (all three switched on Dec 30, 2026) |
 |---|---|---|---|
 | Starter | prod_VtsccoUCfpy1pm | price_1Us4raBRkceXoRsJBdDiCYMs | plink_1Us4sFBRkceXoRsJOlwV1elB |
 | Home | prod_VtscDyYPVXmHQ4 | price_1Us4raBRkceXoRsJmFgiGE7T | plink_1Us4sFBRkceXoRsJta1JuzMz |
 | Home Plus | prod_Vtsc9yLl27rMsJ | price_1Us4rbBRkceXoRsJb9hkblu7 | plink_1Us4sGBRkceXoRsJpyKhmXXa |
 
-## Release, in this order
-1. Terms: Bob chose the drafted wording on Dec 29, 2026, without attorney review, and it is in this change (sections 4 and 4a in `src/core/legal.js`). New homes are recorded as accepting version `2026-12`. The Terms window now shows "Last updated: December 2026"; set it to the release month. To settle before release: section 13 promises at least 14 days notice of material changes, and Bob is choosing whether to give it.
+## Release, in this order (done Dec 30, 2026: PR 27, then PR 29)
+1. Terms: Bob chose the drafted wording on Dec 29, 2026, without attorney review, and it is in this change (sections 4 and 4a in `src/core/legal.js`). New homes are recorded as accepting version `2026-12`. The Terms window now shows "Last updated: December 2026"; set it to the release month. Bob decided on Dec 29, 2026 to release without the 14 days notice in section 13, because nobody was paying.
 2. Deploy `stripe-webhook` to **both** projects, pinned to the reviewed commit, `verify_jwt` false. The schools handler must know the new prices too, or it would treat a BinTrove payment as an unknown one of its own. Check that an unsigned request still gets a 400.
 3. Deploy `close-home` and the new `home-plan` to BinTrove only, pinned the same way. Without the new `close-home`, a monthly plan that the home didn't record would not be found and canceled. Check that a request with no sign-in gets a 401.
 4. In Stripe's Billing settings, check what happens when retries on a failed payment run out. It must be "cancel the subscription". Nothing else returns a home to Free.

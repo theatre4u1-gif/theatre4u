@@ -14,7 +14,7 @@ import { BG, usp } from "../lib/backgrounds.js";
 import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../lib/verticals.js";
 import { CSVImport } from "./marketplace.jsx";
 import { ItemForm, ItemDetail, uploadPhoto, logScanFailure } from "./items.jsx";
-import { recallBin, pickDefaultBin, rememberBin, capMessage } from "./bin-link.js";
+import { recallBin, pickDefaultBin, rememberBin, capMessage, binsChanged } from "./bin-link.js";
 import { notYoursMessage } from "./bintrove-scan.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
@@ -302,7 +302,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     const {data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical:vVertical,name}).select("id,name,code").single();
     setBusy(false);
     if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return null; }
-    setHomeBins(p=>[...p,data]); rememberBin(userId,data.id);
+    setHomeBins(p=>[...p,data]); binsChanged(); rememberBin(userId,data.id);
     return data;
   };
   const putInBin = async (ids, binOrId) => { // a bin just made isn't in homeBins yet, so it can be passed whole
@@ -1213,7 +1213,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical, name }).select("id,name,code").single();
     setSavingBin(false);
     if (error || !data) { alert(capMessage(error?.message) || "Couldn't make that bin. Please try again."); return null; }
-    setBins(p => [...p, data]); setBinId(String(data.id)); setNewBin(null);
+    setBins(p => [...p, data]); binsChanged(); setBinId(String(data.id)); setNewBin(null);
     return data;
   };
   const [img, setImg] = useState(null);
