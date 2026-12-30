@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { isHolidayPath, isInAppBrowser, readSource, captureSource, savedSource, recordSignup, isBrandNew, setHolidayVisitor, firstRunStep, startFirstRun } from "./bintrove-signup.js";
+import { isHolidayPath, isInAppBrowser, readSource, captureSource, savedSource, recordSignup, isBrandNew } from "./bintrove-signup.js";
 
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const fakeSB = () => { const rows = []; return { rows, from: (t) => ({ insert: async (r) => { rows.push({ t, ...r }); return {}; } }) }; };
@@ -54,21 +54,5 @@ describe("BinTrove sign-up helpers", () => {
     expect(isBrandNew("2026-12-27T11:40:00Z", now)).toBe(false);
     expect(isBrandNew(null, now)).toBe(false);
     expect(isBrandNew("2026-12-27T13:00:00Z", now)).toBe(false); // device clock running slow
-  });
-
-  it("holiday visitors start with the scan, everyone else with Add Item", () => {
-    const s = mem();
-    expect(firstRunStep(s)).toBe("add");
-    setHolidayVisitor(s);
-    expect(firstRunStep(s)).toBe("scan");
-  });
-
-  it("the first step opens once per household, not on every reload", () => {
-    const tab = mem(), device = mem();
-    startFirstRun("o1", { tab, device });
-    expect(tab.getItem("bt_open_add_first")).toBe("add");
-    tab.setItem("bt_open_add_first", "used");
-    startFirstRun("o1", { tab, device });
-    expect(tab.getItem("bt_open_add_first")).toBe("used");
   });
 });

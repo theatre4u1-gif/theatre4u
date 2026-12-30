@@ -45,3 +45,21 @@ be reopened, but nothing is removed.
 | `tests/feature-interest-test.sh` | Tests all three on a throwaway local Postgres. |
 
 The website can be released before or after: the card stays hidden until the table exists.
+
+# BinTrove staged SQL: first photo steps and weekend reminder (2026-12-30)
+
+**Status: STAGED, NOT APPLIED.** Applying any of it needs Bob's explicit yes. BinTrove project only.
+
+| File | What it is |
+|---|---|
+| `20261230_first_steps.sql` | One row per home and simple step, such as `camera_opened`. No photos and no names. |
+| `first_steps_count.sql` | Read-only count of how many new homes reached each step, without our own accounts or the paid testers. |
+| `20261230_weekend_reminders.sql` | One reminder per home, set by the "Remind me this weekend" button. Lets `email_sequence` hold number 0, so follow-ups wait two days after a reminder. |
+| `20261230_weekend_reminder_job.sql` | Saturday and Sunday job that calls the `weekend-reminder` function. |
+| `rollback/20261230_*_rollback.sql` | Undo for each. Remove the job before the reminders table. |
+| `tests/first-photo-test.sh` | Tests the two tables on a throwaway local Postgres. |
+
+Order: merge (the website works without any of this); `20261230_first_steps.sql`; deploy
+`weekend-reminder` pinned to the merge commit (`verify_jwt` false); the job; and last
+`20261230_weekend_reminders.sql`, because the button appears as soon as that table exists. Then call
+the function once with `dry_run`.

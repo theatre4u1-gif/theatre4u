@@ -147,7 +147,6 @@ export function JoinHome({ token, info, email, onClose }) {
   const [err, setErr] = useState("");
   const open = useCallback((orgId) => {
     setActiveHome(orgId);
-    try { sessionStorage.removeItem("bt_open_add_first"); } catch (e) { /* ignore */ }
     dropHomeInvite(); window.location.reload();
   }, []);
   // Reopening the text message after joining: the link is used, but if it was used by this person it

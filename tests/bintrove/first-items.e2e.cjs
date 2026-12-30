@@ -21,17 +21,20 @@ const found = (name, i = 0) => ({ name, category: "holiday", condition: "Good", 
 const THREE = { used: 1, limit: 10, suggestions: ["Red Tree Skirt", "Star Topper", "Glass Ornaments"].map(found) };
 let pass = 0, failed = 0;
 
-async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, sorts, closeFails = false, interest = [], interestDelay = 0 }) {
+async function open(browser, { brand = "bintrove", url = "/", size = PHONE, items = 0, binName = "Christmas tree", scan = () => [200, THREE], uploadFails = false, roomFor = Infinity, resetFails = false, saveFails = false, signedIn = true, noBins = false, filter = null, removeFails = Infinity, org = {}, sorts, closeFails = false, interest = [], interestDelay = 0, first = false, steps = true, reminder = null, optedOut = false, bins = null, itemsFail = false }) {
   const host = HOSTS[brand], home = brand === "bintrove", REF = home ? HOME : SCHOOLS;
   const vertical = home ? "home" : "theatre";
   const ORG = { id: ME, name: "Test", owner_id: ME, vertical, verticals_enabled: [vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z",
     ...(home ? { kind: "home", home_plan: "free", org_type: "home" } : { plan: "pro", org_type: "school" }), ...org };
   const db = { items: Array.isArray(items) ? items.map((x, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, location_id: null, category: "other", condition: "Good", qty: 1, avail: "In Stock", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z", ...x })) : Array.from({ length: items }, (_, i) => ({ id: `ccccccc${i}-0000-4000-8000-000000000001`, name: "Old thing " + (i + 1), location_id: null, category: "other", condition: "Good", qty: 1, avail: "Stored", mkt: "Not Listed", tags: [], img: null, org_id: ME, vertical, added: "2026-11-02T00:00:00Z" })),
     bins: home && !noBins ? [{ id: BIN, name: binName, code: null, location_type: "named", vertical: "home", org_id: ME }] : [] };
-  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [], sorts: [], invoices: [], interest: [], interestFails: 0, interestReads: 0 };
+  let saves = 0; const log = { hosts: new Set(), scans: [], auth: [], pixel: 0, dialogs: [], schools: [], deletes: [], patches: [], closes: [], sorts: [], invoices: [], interest: [], interestFails: 0, interestReads: 0, steps: [], asks: 0 };
+  if (bins) db.bins = bins.map((b) => ({ code: null, location_type: "named", vertical: "home", org_id: ME, ...b }));
   const phone = size !== COMPUTER;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   if (!url.startsWith("/reset") && signedIn) await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify(session)]);
+  // The one-button first screen has its own cases (first: true). Everything else starts past it.
+  if (!first) await ctx.addInitScript((id) => sessionStorage.setItem("bt_quiet_first_" + id, "1"), ME);
   if (filter) await ctx.addInitScript(([k, v]) => { if (!sessionStorage.f) { sessionStorage.f = 1; localStorage.setItem(k, v); } }, ["t4u_catf_" + ME, filter]);
   await ctx.route("**/*", async (route) => {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, method = req.method();
@@ -56,6 +59,10 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
     if (p === "/functions/v1/sort-items") { const b = req.postDataJSON(); log.sorts.push([u.hostname.split(".")[0], b]); const r = sorts && sorts(b.ids, db); return r ? json(r[1], r[0]) : route.abort(); }
     if (p === "/functions/v1/list-invoices") { log.invoices.push(u.hostname.split(".")[0]); return json({ invoices: [{ id: "in_1", number: "BT-1", amount_cents: 3900, currency: "usd", paid: true, status: "paid", created: 1796083200, description: "BinTrove Home", invoice_pdf: "https://pay.stripe.com/x.pdf" }] }); }
     if (p.startsWith("/functions/")) return json({});
+    if (p === "/rest/v1/rpc/remind_me_this_weekend") { log.asks++; return optedOut ? json({ code: "P0001", message: "BINTROVE_OPTED_OUT" }, 400) : json("2027-01-02"); }
+    if (p === "/rest/v1/first_steps") { if (!steps) return json({ code: "42P01", message: "no such table" }, 404); log.steps.push(req.postDataJSON()); return json(null, 201); }
+    if (p === "/rest/v1/weekend_reminders") return reminder ? json(reminder) : json({ code: "42P01", message: "no such table" }, 404);
+    if (p === "/rest/v1/items" && method === "GET" && itemsFail) return json({ message: "boom" }, 500);
     if (p.startsWith("/rest/v1/rpc/")) return json(null);
     if (p === "/rest/v1/ai_scan_log" && method === "POST") { log.scans.push(req.postDataJSON()); return json(null, 201); }
     if (p === "/rest/v1/orgs" && method === "GET") return json(single ? ORG : [ORG]);
@@ -584,6 +591,89 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       ok(t.db.items.length === 1 && await t.page.getByTestId("bt-ask-bin").count() === 0, "saves straight away", t.db.items);
     });
   }
+  // ── Dec 30 2026: one button first, "What's inside?" after a bin, practice nearby, a weekend reminder ──
+  const first = (t) => t.page.getByTestId("bt-first-photo"), snap = (t, id = "bt-first-camera") => t.page.getByTestId(id).setInputFiles(PHOTO);
+  const steps = (t) => t.log.steps.map((x) => x.step).join();
+  const covered = (t, sel) => t.page.evaluate((q) => [...document.querySelectorAll(q)].every((e) => { const r = e.getBoundingClientRect(); if (!r.width || r.right < 1 || r.bottom < 1 || r.top > innerHeight) return true; const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !top || !e.contains(top); }), sel);
+  const fits = (t) => t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  for (const url of ["/", "/app.html"]) for (const [label, size] of [["phone", PHONE], ["small phone", SMALL], ...(url === "/" ? [["computer", COMPUTER]] : [])]) {
+    const web = url === "/", where = (web ? "website" : "app.html") + " · " + label, tag = (web ? "web" : "app") + "-" + size[0];
+    run("BinTrove · first photo · " + where, { url, size, first: true, noBins: true, reminder: [] }, async (t, ok) => {
+      await first(t).waitFor(); await t.page.getByTestId("bt-remind").waitFor(); await t.page.waitForTimeout(400); await t.shot("first-" + tag);
+      ok(await t.onScreen("Take a photo of what's in one bin") && await t.onScreen(t.phone ? "Take a photo" : "Choose a photo"), "one photo is all it asks for", await t.text());
+      ok(await covered(t, ".menu-btn, .sidebar button, .sb-item, .bnav-item, .fab"), "the menu and other buttons wait"); ok(await fits(t), "fits the screen");
+      ok(t.phone === (await t.page.getByTestId("bt-first-practice").count() > 0), t.phone ? "offers a drawer to try" : "no camera button on a computer");
+      await snap(t, t.phone ? "bt-first-camera" : "bt-first-library"); await t.page.getByText(/Found 3 items/).waitFor(); await t.page.waitForTimeout(700); await t.shot("first-list-" + tag);
+      ok(await t.page.getByTitle("Quantity").or(t.page.getByTitle("Qty")).count() === 0, "the list is just names"); ok(await fits(t), "the list fits");
+      const go = web ? t.page.getByTestId("bt-first-save") : t.page.getByRole("button", { name: /^Add 3 items/ }); ok(/without a bin/.test(await go.innerText()), "says so while no bin is named");
+      await t.page.getByLabel("New bin name").fill("Garage shelf"); ok(!/without/.test(await go.innerText()), "and stops once one is"); await go.click();
+      ok(await t.onScreen("Saved 3 items in Garage shelf"), "says what was saved and where", await t.text()); await t.page.waitForTimeout(600); await t.shot("first-saved-" + tag);
+      ok(t.db.bins.length === 1 && t.db.items.length === 3 && t.db.items.every((i) => i.location_id === t.db.bins[0].id), "one bin with all three in it", t.db);
+      ok(await first(t).count() === 0, "the first screen is done");
+      ok(steps(t) === "first_screen_shown,photo_chosen,list_shown,items_saved", "each step kept once", steps(t));
+      ok(t.log.steps.every((x) => Object.keys(x).sort().join() === "org_id,step") && !/Skirt|Garage|Star/.test(JSON.stringify(t.log.steps)), "with no names in them", t.log.steps);
+      await t.page.reload(); await t.page.waitForTimeout(1500); ok(await first(t).count() === 0, "and it doesn't come back");
+    });
+  }
+  for (const url of ["/", "/app.html"]) {
+    const web = url === "/", w = web ? "website" : "app.html", o = { url, first: true };
+    run("BinTrove · came back to an empty bin · " + w, { ...o, bins: [{ id: BIN, name: "Attic box", created_at: "2026-12-29T10:00:00Z" }, { id: BIN.replace("2", "3"), name: "Tools", created_at: "2026-12-01T10:00:00Z" }] }, async (t, ok) => {
+      await t.page.getByText("What's inside Attic box?").waitFor(); await t.shot("empty-bin-" + (web ? "web" : "app")); ok(true, "asks about the bin made last");
+      await snap(t); await t.page.getByText(/Found 3 items/).waitFor(); await (web ? t.page.getByTestId("bt-first-save") : t.page.getByRole("button", { name: "Add 3 items", exact: true })).click(); await t.page.waitForTimeout(1200);
+      ok(t.db.bins.length === 2 && t.db.items.length === 3 && t.db.items.every((i) => i.location_id === BIN), "and they go straight in it", t.db.items);
+    });
+    run("BinTrove · types it in, or looks around · " + w, { ...o, noBins: true }, async (t, ok) => {
+      await t.page.getByTestId("bt-first-type").click(); await t.page.getByPlaceholder("e.g. Holiday lights").waitFor(); ok(true, "opens the form");
+      if (web) await t.page.locator(".modal button").filter({ hasText: /Cancel|×/ }).last().click(); else await t.page.locator(".sheet-overlay").click({ position: { x: 5, y: 5 } });
+      await t.page.waitForTimeout(500); ok(steps(t) === "first_screen_shown,type_instead,form_closed", "closing it is noted", steps(t));
+      if (web) { await t.page.evaluate(() => sessionStorage.clear()); await t.page.reload(); await first(t).waitFor(); }
+      await t.page.getByTestId("bt-first-leave").click(); await t.page.waitForTimeout(700); ok(await first(t).count() === 0 && await t.page.locator(web ? ".menu-btn" : ".bnav").isVisible(), "the rest of BinTrove is there"); await t.shot("looked-around-" + (web ? "web" : "app"));
+      await t.page.reload(); await t.page.waitForTimeout(1500); ok(await first(t).count() === 0, "not asked again this visit");
+      if (web) { await t.page.getByRole("button", { name: /Take a photo/ }).first().click(); await first(t).waitFor(); ok(true, "one tap brings it back"); }
+    });
+    run("BinTrove · the camera doesn't open, then the photo can't be read · " + w, { ...o, noBins: true, scan: () => [502, { error: "parse", message: "Couldn't read that photo. Try a closer one." }] }, async (t, ok) => {
+      const [c] = await Promise.all([t.page.waitForEvent("filechooser"), t.page.getByTestId("bt-first-main").click()]); ok(await c.element().getAttribute("capture") === "environment", "the big button opens the camera");
+      await t.page.getByTestId("bt-first-stuck").waitFor(); ok(true, "says what to try when no photo comes back"); await t.shot("stuck-" + (web ? "web" : "app"));
+      await snap(t); ok(await t.onScreen("Couldn't read that photo"), "says why the photo didn't work", await t.text()); ok(await t.page.getByRole("button", { name: /Take a photo/ }).first().isVisible(), "and can try again"); await t.page.waitForTimeout(300);
+      ok(steps(t) === "first_screen_shown,camera_opened,photo_chosen,scan_failed" && !t.errors.length, "noted", steps(t));
+    });
+    run("BinTrove · reminder · " + w, { ...o, noBins: true, reminder: [], org: { email: "dana@example.com" } }, async (t, ok) => {
+      await t.page.getByTestId("bt-remind").click(); await t.page.getByTestId("bt-remind-set").waitFor(); const said = await t.page.getByTestId("bt-remind-set").innerText();
+      ok(/one email on Saturday, January 2 to dana@example\.com/.test(said) && t.log.asks === 1, "says the day", said); await t.shot("remind-" + (web ? "web" : "app")); await t.page.waitForTimeout(200); ok(steps(t).endsWith("reminder_asked"), "noted", steps(t));
+    });
+    run("BinTrove · reminder, unsubscribed · " + w, { ...o, noBins: true, reminder: [], optedOut: true }, async (t, ok) => { await t.page.getByTestId("bt-remind").click(); ok(await t.onScreen("turned off emails from BinTrove"), "says why not", await t.text()); });
+    run("BinTrove · before the new tables exist · " + w, { ...o, noBins: true, steps: false }, async (t, ok) => { await first(t).waitFor(); await t.page.waitForTimeout(500); ok(await t.page.getByTestId("bt-remind").count() === 0, "no reminder button"); await snap(t); await t.page.getByText(/Found 3 items/).waitFor(); ok(true, "the photo still works"); });
+    run("BinTrove · the item list didn't load · " + w, { ...o, items: 3, itemsFail: true }, async (t, ok) => { await t.page.waitForTimeout(2500); ok(await first(t).count() === 0, "isn't taken for an empty home"); });
+    run("BinTrove · someone with things saved · " + w, { ...o, items: 2 }, async (t, ok) => { await t.page.waitForTimeout(1500); ok(await first(t).count() === 0 && !t.log.steps.length, "never sees it"); });
+    run("BinTrove · scanning turned off · " + w, { ...o, noBins: true, org: { scan_enabled: false } }, async (t, ok) => { await t.page.waitForTimeout(1500); ok(await first(t).count() === 0, "isn't offered a photo"); if (web) ok(await t.page.getByPlaceholder("e.g. Holiday lights").isVisible(), "gets the form"); });
+    run("BinTrove · a new bin asks what's inside · " + w, { url, items: 2, noBins: true }, async (t, ok) => {
+      const make = async (name) => {
+        if (web) { await t.page.getByRole("button", { name: /Add a bin|Add your first bin/ }).first().click(); await t.page.locator(".modal input").first().fill(name); await t.page.locator(".modal button").filter({ hasText: /Save|Add/ }).last().click(); }
+        else { await t.page.getByRole("button", { name: "+ Add", exact: true }).first().click(); await t.page.getByPlaceholder("Name — e.g. Garage Shelf B").fill(name); await t.page.getByRole("button", { name: "Save Location" }).click(); }
+      };
+      if (web) { await t.inventory(); await t.page.getByRole("button", { name: /^\W*Bins$/ }).first().click(); } else await t.page.locator(".bnav-item").filter({ hasText: "Account" }).click();
+      await make("Attic box"); await t.page.getByTestId("bt-bin-ask").waitFor(); ok(await t.onScreen("What's inside Attic box?"), "asked straight away"); await t.page.waitForTimeout(300); await t.shot("bin-ask-" + (web ? "web" : "app"));
+      await snap(t); await t.page.getByText(/Found 3 items/).waitFor(); await t.page.getByRole("button", { name: "Add 3 items", exact: true }).click(); await t.page.waitForTimeout(1200);
+      ok(t.db.items.filter((i) => i.location_id === t.db.bins[0].id).length === 3, "all three go in it", t.db.items); ok(t.db.bins[0].vertical === "home", "and the website can list it"); ok(await t.onScreen("Saved 3 items in Attic box"), "says so", await t.text());
+      await make("Tools"); await t.page.getByTestId("bt-bin-ask-no").click(); await t.page.waitForTimeout(300); await make("Tent"); await t.page.waitForTimeout(700); ok(t.db.bins.length === 3 && await t.page.getByTestId("bt-bin-ask").count() === 0, "after Not now, doesn't ask again this visit", t.db.bins.length);
+    });
+  }
+  run("BinTrove · the reminder's link", { url: "/?photo=1&utm_source=reminder", first: true, items: 2 }, async (t, ok) => {
+    await first(t).waitFor(); ok(!/photo=1/.test(t.page.url()), "opens the camera screen, and the address is tidied", t.page.url()); ok(await t.page.getByText("Not near your bins?").count() === 0, "without the new-home extras"); await t.shot("reminder-link");
+    await t.page.getByTestId("bt-first-leave").click(); await t.page.reload(); await t.page.waitForTimeout(1500); ok(await first(t).count() === 0 && !t.log.steps.length, "just the once", t.log.steps);
+  });
+  run("BinTrove · the reminder's link, signed out", { url: "/?photo=1", first: true, items: 2, signedIn: false }, async (t, ok) => {
+    await t.page.waitForTimeout(1200); ok(await first(t).count() === 0 && await t.page.evaluate(() => sessionStorage.getItem("bt_open_photo")) === "1", "is kept until they sign in"); ok(/Sign in to find what's in every bin/.test(await t.page.locator("body").innerText()), "and they get the sign-in form, not sign-up"); await t.shot("reminder-signed-out");
+  });
+  run("BinTrove · starts again with another photo", { first: true, noBins: true }, async (t, ok) => {
+    await snap(t); await t.page.getByTestId("bt-first-again").click(); await first(t).waitFor(); await snap(t); await t.page.getByText(/Found 3 items/).waitFor(); await t.page.getByRole("button", { name: /Show categories/ }).click(); ok(await t.page.getByTitle("Quantity").count() === 3, "details open when asked for");
+    await t.page.getByTestId("bt-first-save").click(); ok(await t.onScreen("They aren't in a bin yet."), "can save without a bin", await t.text()); ok(t.db.items.length === 3 && steps(t) === "first_screen_shown,photo_chosen,list_shown,list_closed,items_saved", "nothing twice", steps(t));
+  });
+  for (const brand of ["theatre4u", "artstracker"]) for (const url of ["/", "/app.html"])
+    run(brand + " · nothing new for an empty school · " + url, { brand, url, first: true }, async (t, ok) => {
+      await t.page.waitForTimeout(1500); if (url === "/") await t.inventory(); ok(await first(t).count() === 0 && await t.page.getByTestId("bt-bin-ask").count() === 0, "no first screen"); ok(!t.log.steps.length && !t.log.hosts.has(HOME), "no steps kept, and BinTrove isn't contacted", [...t.log.hosts]);
+      if (url !== "/") ok(await t.page.getByText("Add New Item").isVisible() && await t.page.getByText("Ready to catalog?").isVisible(), "the same home page as before");
+    });
   const stuff = (n) => Array.from({ length: n }, (_, i) => ({ name: "Thing " + (i + 1) }));
   for (const [label, size] of [["phone", PHONE], ["computer", COMPUTER]]) {
     run(`BinTrove · bins and items in the menu · ${label}`, { size, items: stuff(14), noBins: true }, async (t, ok) => {
@@ -594,7 +684,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       ok(await line.evaluate((e) => { const r = e.getBoundingClientRect(), s = e.closest(".sidebar").getBoundingClientRect(); return r.height < 20 && r.left >= s.left && r.right <= s.right - 8; }), "fits on one line inside the menu");
       await t.inventory(); await t.page.getByRole("button", { name: /^\W*Bins$/ }).first().click();
       await t.page.getByRole("button", { name: /Add your first bin/ }).first().click(); await t.page.locator(".modal input").first().fill("Attic box"); await t.page.getByRole("button", { name: "Add bin", exact: true }).click();
-      await says("1 bin · 14 items", "a new bin is counted straight away"); await t.page.getByRole("button", { name: "Delete", exact: true }).first().click();
+      await says("1 bin · 14 items", "a new bin is counted straight away"); await t.page.getByTestId("bt-bin-ask-no").click(); await t.page.getByRole("button", { name: "Delete", exact: true }).first().click();
       await says("0 bins · 14 items", "and so is a deleted one");
     });
   }
