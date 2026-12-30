@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="robots" content="noindex"/>
+<meta name="referrer" content="no-referrer"/>
+<title>BinTrove emails</title>
+<link rel="icon" type="image/png" href="/favicon-bintrove.png"/>
+<style>
+body{margin:0;background:#F3F7F6;color:#163230;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:1.6}
+main{max-width:480px;margin:0 auto;padding:40px 16px}
+section{background:#fff;border-radius:14px;padding:28px 24px}
+.brand{display:flex;align-items:center;gap:12px;color:#0F6E6B;font-size:20px;font-weight:700;margin-bottom:20px}
+h1{font-size:24px;line-height:1.3;margin:0 0 12px}
+p{margin:0 0 16px}
+a{color:#0F6E6B}
+footer{font-size:13px;color:#5d706d;text-align:center;margin-top:18px}
+</style>
+</head>
+<body>
+<!-- Where BinTrove's unsubscribe links end up (supabase/functions/unsubscribe). Supabase shows its own pages as raw
+     code, so the page has to live here. #off, #on or #problem says which message; the code after #off is only used
+     for the link back, and is never sent to this website. -->
+<main>
+<section>
+<div class="brand"><img src="/logo-mark-bintrove.png" alt="" width="40" height="40"/>BinTrove</div>
+<h1 id="title">BinTrove emails</h1>
+<p id="message">To stop BinTrove emails, use the Unsubscribe link in one of them, or write to us.</p>
+<p id="back" hidden><a id="again" href="#">Changed your mind? Get the emails again.</a></p>
+<p>Questions? <a id="write" href="mailto:hello@bintrove.com">hello@bintrove.com</a></p>
+</section>
+<footer>Artstracker LLC, 10441 Stanford Ave., #1155, Garden Grove, CA 92842</footer>
+</main>
+<script>
+(function(){
+  var parts = location.hash.slice(1).split("."), token = parts[1] || "";
+  var says = {
+    off: ["You're unsubscribed", "You won't get any more tips or reminders from BinTrove. We may still email you about your account, such as signing in or a payment."],
+    on: ["You're back on the list", "You'll get BinTrove's tips and reminders again."],
+    problem: ["That link didn't work", "Some email programs shorten links, which can break them. Write to us and we'll take you off the list."]
+  }[parts[0]];
+  var el = function(id){ return document.getElementById(id); };
+  if(!says) return;
+  el("title").textContent = document.title = says[0]; el("message").textContent = says[1];
+  if(parts[0] === "problem") el("write").href = "mailto:hello@bintrove.com?subject=Unsubscribe&body=Please%20unsubscribe%20this%20address.";
+  if(parts[0] === "off" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token)){
+    el("again").href = "https://mdwuholylehviwezmadf.supabase.co/functions/v1/unsubscribe/" + token + "/resubscribe"; el("back").hidden = false;
+  }
+})();
+</script>
+</body>
+</html>
