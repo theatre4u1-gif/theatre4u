@@ -31,7 +31,7 @@ export function GarageBinCard({ orgId, itemCount, guest }) {
   useEffect(() => {
     if (!showing || !unseen || !box.current || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) { io.disconnect(); setUnseen(false); saveInterest(SB, orgId, "seen"); }
+      if (es.some((e) => e.intersectionRatio >= 0.5)) { io.disconnect(); setUnseen(false); saveInterest(SB, orgId, "seen"); }
     }, { threshold: 0.5 });
     io.observe(box.current);
     return () => io.disconnect();
