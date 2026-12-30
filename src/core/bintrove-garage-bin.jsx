@@ -51,7 +51,7 @@ export function GarageBinCard({ orgId, itemCount, guest }) {
         <div role="status" style={{ fontSize: 14.5, fontWeight: 700 }}>Thanks! We counted your vote. If we build it, you'll see it here.</div>
       ) : (<>
         <div style={{ fontWeight: 800, fontSize: 16 }}>🪧 Garage Sale Bin, coming soon. Want it?</div>
-        <div style={{ fontSize: 13.5, color: "#5d706d", lineHeight: 1.5, margin: "4px 0 12px" }}>Found things you don't need? Move them to a Garage Sale Bin. BinTrove would write the listing and suggest a price, and you'd post it where you like. Tell us if you'd use it, so we know what to build next.</div>
+        <div style={{ fontSize: 13.5, color: "#5d706d", lineHeight: 1.5, margin: "4px 0 12px" }}>Found things you don't need? Move them to a Garage Sale Bin. BinTrove would help write the listing and suggest a price, and you'd post it where you like. Tell us if you'd use it, so we know what to build next.</div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <button onClick={() => answer("want")} disabled={busy} style={{ minHeight: 44, background: "#0F6E6B", color: "#fff", border: "none", borderRadius: 11, padding: "10px 20px", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>Yes, I want it</button>
           <button onClick={() => answer("no")} disabled={busy} style={{ minHeight: 44, background: "none", color: "#5d706d", border: "none", padding: "10px 8px", fontWeight: 600, fontSize: 13.5, cursor: "pointer" }}>No thanks</button>
