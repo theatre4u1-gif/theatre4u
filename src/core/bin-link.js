@@ -80,3 +80,11 @@ export function capMessage(errMsg) {
     ? "You've used all the bins on your plan. Upgrade in Account to add more bins."
     : "You've reached your plan's item limit. Upgrade in Account to add more items.";
 }
+
+// Said after a bin is made or deleted, so the BinTrove menu can count again. Nothing listens on the school sites.
+export const BINS_CHANGED = "bt-bins-changed";
+export const binsChanged = () => { try { window.dispatchEvent(new Event(BINS_CHANGED)); } catch (e) { /* no window */ } };
+
+// "3 bins · 14 items" under My Bins in the BinTrove menu. bins is null until it has been counted.
+const count = (n, word) => n.toLocaleString("en-US") + " " + word + (n === 1 ? "" : "s");
+export const menuCounts = (bins, items) => (!bins && !items ? "" : [bins == null ? "" : count(bins, "bin"), count(items, "item")].filter(Boolean).join(" · "));

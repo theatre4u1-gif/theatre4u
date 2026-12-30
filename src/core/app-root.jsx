@@ -30,6 +30,7 @@ import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
 import { usePlanArrival } from "./bintrove-arrival.js";
+import { BinsAndItems } from "./bintrove-nav.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
 import { JoinHome } from "./bintrove-sharing.jsx";
 import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
@@ -1200,12 +1201,12 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                          : n.community ? {color: page===n.id ? undefined : "rgba(82,153,224,.85)"}
                          : {}}>
                     <span className="sb-ico">{n.admin ? "🔧" : n.district ? "🏢" : n.ico}</span>
-                    <span>{n.label}</span>
+                    {IS_BINTROVE && n.id==="inventory" ? <span><span>{n.label}</span><BinsAndItems orgId={org?.id} items={items.length} page={page}/></span> : <span>{n.label}</span>}
                     {n.admin && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(212,168,67,.2)",color:"var(--goldink)",borderRadius:4,fontWeight:700,letterSpacing:1}}>ADMIN</span>}
                     {n.district && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(66,165,245,.2)",color:"#42a5f5",borderRadius:4,fontWeight:700,letterSpacing:1}}>DIST</span>}
                     {n.id==="messages"   && unreadCount>0    && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{unreadCount}</span>}
                     {n.id==="requests"   && pendingReqCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{pendingReqCount}</span>}
-                    {n.id==="inventory"  && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
+                    {n.id==="inventory"  && !IS_BINTROVE && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
                     {n.id==="inventory"  && pendingReviewCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}} title="Submissions awaiting your approval">{pendingReviewCount} to review</span>}
                     {n.id==="marketplace"&& listed>0       && <span className="sb-badge">{listed}</span>}
                     {n.id==="productions"&& <span className="sb-badge" style={{background:"rgba(212,168,67,.2)",color:"var(--goldink)"}}>{getVertical(curVertical)?.icon || "🎭"}</span>}

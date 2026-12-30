@@ -75,6 +75,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
         return json(hit.map((x) => ({ id: x.id })));
       }
       const q = (k) => (u.searchParams.get(k) || "").replace("eq.", "");
+      if (method === "DELETE" && q("id")) { db[table] = db[table].filter((x) => x.id !== q("id")); return json(null, 204); }
       let rows = db[table].filter((x) => (q("location_id") !== "is.null" || !x.location_id) && (!q("id") || x.id === q("id")) && (!q("location_id") || q("location_id") === "is.null" || x.location_id === q("location_id")) && (!q("category") || x.category === q("category")));
       const word = (u.searchParams.get("search_text") || "").replace("ilike.", "").replace(/[*%]/g, "");
       if (word) rows = rows.filter((x) => (x.name || "").toLowerCase().includes(word));
@@ -543,6 +544,25 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       ok(t.db.items.length === 1 && await t.page.getByTestId("bt-ask-bin").count() === 0, "saves straight away", t.db.items);
     });
   }
+  const stuff = (n) => Array.from({ length: n }, (_, i) => ({ name: "Thing " + (i + 1) }));
+  for (const [label, size] of [["phone", PHONE], ["computer", COMPUTER]]) {
+    run(`BinTrove · bins and items in the menu · ${label}`, { size, items: stuff(14), noBins: true }, async (t, ok) => {
+      const line = t.page.getByTestId("bt-menu-counts"), says = async (want, m) => { await t.page.waitForFunction((w) => document.querySelector("[data-testid=bt-menu-counts]")?.textContent === w, want).catch(() => {}); ok(await line.textContent() === want, m, await line.textContent()); };
+      const menu = async () => { if (t.phone) await t.page.locator(".menu-btn").click(); await t.page.waitForTimeout(500); };
+      await says("0 bins · 14 items", "14 items and no bins says so"); ok(await t.page.locator(".sidebar .sb-badge").count() === 0, "the old number is gone");
+      await menu(); await t.shot("menu-counts-" + size[0]);
+      ok(await line.evaluate((e) => { const r = e.getBoundingClientRect(), s = e.closest(".sidebar").getBoundingClientRect(); return r.height < 20 && r.left >= s.left && r.right <= s.right - 8; }), "fits on one line inside the menu");
+      await t.inventory(); await t.page.getByRole("button", { name: /^\W*Bins$/ }).first().click();
+      await t.page.getByRole("button", { name: /Add your first bin/ }).first().click(); await t.page.locator(".modal input").first().fill("Attic box"); await t.page.getByRole("button", { name: "Add bin", exact: true }).click();
+      await says("1 bin · 14 items", "a new bin is counted straight away"); await t.page.getByRole("button", { name: "Delete", exact: true }).first().click();
+      await says("0 bins · 14 items", "and so is a deleted one");
+    });
+  }
+  run("BinTrove · an empty home has no counts in the menu", { size: COMPUTER, noBins: true }, async (t, ok) => { await t.page.waitForTimeout(1200); ok(await t.page.getByTestId("bt-menu-counts").count() === 0, "nothing under My Bins"); });
+  for (const brand of ["theatre4u", "artstracker"])
+    run(brand + " · the menu still shows the item number", { brand, size: COMPUTER, items: stuff(14) }, async (t, ok) => {
+      await t.page.waitForFunction(() => [...document.querySelectorAll(".sb-item")].some((e) => /Inventory14$/.test(e.textContent))); ok(await t.page.getByTestId("bt-menu-counts").count() === 0, "as before");
+    });
   await Promise.all([work(), work(), work(), work()]);
   await browser.close(); console.log(`\n${pass} passed, ${failed} failed`); process.exit(failed ? 1 : 0);
 })();

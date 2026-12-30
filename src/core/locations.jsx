@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { APP_NAME, APP_URL, IS_BINTROVE } from "./config.js";
 import { SB } from "./supabase.js";
+import { binsChanged } from "./bin-link.js";
 import { Modal } from "./ui.jsx";
 import { EM } from "./messages.js";
 import { CAT, itemCat } from "./inventory.js";
@@ -381,7 +382,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
         if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash(canPublish ? "You've reached your plan's bin limit — upgrade in Account to add more." : "This home has reached its plan's bin limit. Its owner can upgrade to add more.");
         else flash("❌ " + EM.fundingSave.body);
       }
-      else { setLocations(p => [...p, data]); setActiveRoom(data.id); flash(IS_BINTROVE?"✓ "+data.name+" added":"✓ Location added"); setModal(null); }
+      else { setLocations(p => [...p, data]); binsChanged(); setActiveRoom(data.id); flash(IS_BINTROVE?"✓ "+data.name+" added":"✓ Location added"); setModal(null); }
     }
     setSaving(false);
   };
@@ -389,6 +390,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
   const deleteLocation = async (id) => {
     if (!window.confirm(IS_BINTROVE?"Delete this bin? The things in it stay in your list, but won't be in a bin.":"Delete this location? Items assigned here will lose their location link, but won't be deleted.")) return;
     await SB.from("storage_locations").delete().eq("id", id);
+    binsChanged();
     const remaining = locations.filter(x => x.id !== id);
     setLocations(remaining);
     if (activeRoom === id) setActiveRoom(remaining[0]?.id || null);
