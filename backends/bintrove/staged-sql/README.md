@@ -35,7 +35,7 @@ be reopened, but nothing is removed.
 
 # BinTrove staged SQL: Garage Sale Bin interest (2026-12-29)
 
-**Status: STAGED, NOT APPLIED.** Applying it needs Bob's explicit yes. BinTrove project only.
+**Status: APPLIED December 30, 2026** (migration `feature_interest`), on Bob's yes. BinTrove project only.
 
 | File | What it is |
 |---|---|
