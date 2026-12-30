@@ -12,7 +12,7 @@ import { resizeImg, itemShareUrl, itemShareText, fmt$ } from "./helpers.js";
 import { CAT, CAT_GFX, MKT, customCatsFor, getCatsMerged, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { printHtml, shareImageDataUrl, IS_NATIVE_APP, nativeTakePhoto } from "./native.js";
-import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage, skipBinAsk, binAskSkipped } from "./bin-link.js";
+import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage, skipBinAsk, binAskSkipped, binsChanged } from "./bin-link.js";
 
 // Render a clean label (name, id, QR, location) to a PNG data URL — used in the
 // native app so Print/Save go through the OS share sheet instead of the browser.
@@ -302,7 +302,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     if(error){alert((IS_BINTROVE&&capMessage(error.message))||("Could not create location: "+error.message));return;}
     if(data){
       if(IS_BINTROVE){ binTouched.current=true; setBinAsk(null); }
-      setStorLocs(p=>[...p,data]);
+      setStorLocs(p=>[...p,data]); binsChanged();
       upd("location_id",data.id);
       upd("location",data.name);
     }
@@ -329,7 +329,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       const{data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical,name}).select("id,name,code").single();
       setSvng(false);
       if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return; }
-      bin=data; setStorLocs(p=>[...p,data]);
+      bin=data; setStorLocs(p=>[...p,data]); binsChanged();
     }
     // Keep the choice in the form too, so if the item doesn't save, trying again won't make the bin twice.
     binTouched.current=true;

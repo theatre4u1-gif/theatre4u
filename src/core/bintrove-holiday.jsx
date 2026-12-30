@@ -56,7 +56,7 @@ const STEPS = (p) => [
 ];
 
 const FAQ = [
-  ["Is it really free?", "Yes. 3 bins, 30 items and 10 photo scans are free, with no credit card. If you need more room, paid plans start at $24 a year."],
+  ["Is it really free?", "Yes. 3 bins, 30 items and 10 photo scans are free, with no credit card. If you need more room, paid plans start at $3 a month or $24 a year."],
   ["Do I need labels or a printer?", "No. You can print a QR label for a bin later if you like scanning them, but search works without one."],
   ["Do I have to download an app?", "No. It works in your phone's web browser."],
 ];

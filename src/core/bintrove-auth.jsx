@@ -80,7 +80,7 @@ export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
             vertical: "home", verticals_enabled: ["home"],
             org_type: "home", // audience for email/messaging branching — home accounts
             terms_accepted_at: new Date().toISOString(),
-            terms_version: "2026-08",
+            terms_version: "2026-12",
           }, { onConflict: "id", ignoreDuplicates: false });
           // Source + ad-conversion tracking (fire-and-forget). With no session yet (email
           // confirmation on), app-root records it on the first sign-in instead.
