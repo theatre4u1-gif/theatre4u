@@ -1669,6 +1669,52 @@ const POINT_EARN_RATES = {
 };
 const POINTS_FREE_MONTH = 1500;
 
+// BinTrove: would the owner use a Garage Sale Bin? Same words and rules as src/core/bintrove-garage-bin.jsx.
+function GarageBinCard({orgId, itemCount, guest}) {
+  const [state,setState]=useState("hidden"); // hidden | ask | saving | thanks | failed
+  const [unseen,setUnseen]=useState(false);
+  const box=useRef(null);
+  const ready = IS_BINTROVE && !!orgId && !guest && itemCount>=3;
+  const put = async (answer)=>{ try{ const {error}=await SB.from("feature_interest").insert({org_id:orgId,feature:"garage_sale_bin",answer}); return !error||error.code==="23505"; }catch(e){ return false; } };
+  useEffect(()=>{
+    setState("hidden");
+    if(!ready) return;
+    let live=true;
+    (async()=>{
+      try{
+        const {data,error}=await SB.from("feature_interest").select("answer").eq("org_id",orgId).eq("feature","garage_sale_bin");
+        if(!live||error||!Array.isArray(data)) return;
+        const had=data.map(r=>r.answer);
+        if(had.includes("want")||had.includes("no")) return;
+        setState("ask");
+        setUnseen(!had.includes("seen"));
+      }catch(e){ /* stays hidden */ }
+    })();
+    return ()=>{ live=false; };
+  },[orgId,ready]);
+  // "seen" waits until half the card has really been on screen
+  const showing = state!=="hidden";
+  useEffect(()=>{
+    if(!showing||!unseen||!box.current||typeof IntersectionObserver==="undefined") return;
+    const io=new IntersectionObserver(es=>{ if(es.some(e=>e.intersectionRatio>=0.5)){ io.disconnect(); setUnseen(false); put("seen"); } },{threshold:0.5});
+    io.observe(box.current);
+    return ()=>io.disconnect();
+  },[showing,unseen,orgId]);
+  const answer = async (a)=>{ setState("saving"); const ok=await put(a); setState(!ok?"failed":a==="want"?"thanks":"hidden"); };
+  if(!ready||state==="hidden") return null;
+  const busy=state==="saving";
+  return h("div",{ref:box,"data-testid":"bt-garage",style:{background:"#FBF4E6",border:"1px solid #ecdcb6",borderRadius:14,padding:"14px 16px",margin:"0 16px 16px",color:"#163230"}},
+    state==="thanks"
+      ? h("div",{role:"status",style:{fontSize:14.5,fontWeight:700}},"Thanks! We counted your vote. If we build it, you'll see it here.")
+      : h("div",null,
+          h("div",{style:{fontWeight:800,fontSize:16}},"🪧 Garage Sale Bin, coming soon. Want it?"),
+          h("div",{style:{fontSize:13.5,color:"#5d706d",lineHeight:1.5,margin:"4px 0 12px"}},"Found things you don't need? Move them to a Garage Sale Bin. BinTrove would help write the listing and suggest a price, and you'd post it where you like. Tell us if you'd use it, so we know what to build next."),
+          h("div",{style:{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}},
+            h("button",{onClick:()=>answer("want"),disabled:busy,style:{minHeight:44,background:"#0F6E6B",color:"#fff",border:"none",borderRadius:11,padding:"10px 20px",fontWeight:800,fontSize:14}},"Yes, I want it"),
+            h("button",{onClick:()=>answer("no"),disabled:busy,style:{minHeight:44,background:"none",color:"#5d706d",border:"none",padding:"10px 8px",fontWeight:600,fontSize:13.5}},"No thanks")),
+          state==="failed" && h("div",{role:"alert",style:{marginTop:8,fontSize:13,color:"#8a2a2a"}},"That didn't save. Please try again.")));
+}
+
 function HomeTab({items, org, pointBalance=0, onAddItem, onViewItem}) {
   const totalQty = items.reduce((s,i)=>s+(i.qty||1),0);
   const listed   = items.filter(i=>i.mkt!=="Not Listed").length;
@@ -1745,6 +1791,7 @@ function HomeTab({items, org, pointBalance=0, onAddItem, onViewItem}) {
         Ic.plus(20)," Add New Item"
       )
     ),
+    h(GarageBinCard,{orgId:org?.id,itemCount:items.length,guest:!!org?._isMember}),
     // Recent
     recent.length>0 && h("div",null,
       h("div",{className:"sec-hd"},h("h3",null,"Recent Items")),

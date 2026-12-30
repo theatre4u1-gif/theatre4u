@@ -32,3 +32,16 @@ on this branch already save `vertical='home'` explicitly, so the backfill is opt
 Order: merge, deploy `close-home` pinned to the merge commit (`verify_jwt` false), call `purge`
 once with `dry_run`, then apply this file. Until it is applied, closed homes stay hidden and can
 be reopened, but nothing is removed.
+
+# BinTrove staged SQL: Garage Sale Bin interest (2026-12-29)
+
+**Status: STAGED, NOT APPLIED.** Applying it needs Bob's explicit yes. BinTrove project only.
+
+| File | What it is |
+|---|---|
+| `20261229_feature_interest.sql` | A table with one row per home and answer (seen, want, no). Owners can add and read their own; nobody else can. |
+| `feature_interest_count.sql` | Read-only count, leaving out our own accounts and the paid testers. |
+| `rollback/20261229_feature_interest_rollback.sql` | Removes the table and its answers. The card hides itself without it. |
+| `tests/feature-interest-test.sh` | Tests all three on a throwaway local Postgres. |
+
+The website can be released before or after: the card stays hidden until the table exists.
