@@ -1683,10 +1683,12 @@ function GarageBinCard({orgId, itemCount, guest}) {
     setState("loading");
     if(!ready||isDone()) return;
     let live=true;
+    const tooSlow=setTimeout(()=>{ live=false; setState("hidden"); },3000); // no reply: close the space, and ignore a late one
     (async()=>{
       try{
         const {data,error}=await SB.from("feature_interest").select("answer").eq("org_id",orgId).eq("feature","garage_sale_bin");
         if(!live) return;
+        clearTimeout(tooSlow);
         if(error||!Array.isArray(data)){ setState("hidden"); return; }
         const had=data.map(r=>r.answer);
         if(had.includes("want")||had.includes("no")){ markDone(); setState("hidden"); return; }
@@ -1694,7 +1696,7 @@ function GarageBinCard({orgId, itemCount, guest}) {
         setUnseen(!had.includes("seen"));
       }catch(e){ if(live) setState("hidden"); }
     })();
-    return ()=>{ live=false; };
+    return ()=>{ live=false; clearTimeout(tooSlow); };
   },[orgId,ready]);
   // "seen" waits until half the card has really been on screen
   const showing = state!=="hidden"&&state!=="loading";

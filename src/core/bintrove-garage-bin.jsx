@@ -22,15 +22,17 @@ export function GarageBinCard({ orgId, itemCount, guest }) {
     setState("loading");
     if (!ready || isDone(orgId)) return;
     let live = true;
+    const tooSlow = setTimeout(() => { live = false; setState("hidden"); }, 3000); // no reply: close the space, and ignore a late one
     readInterest(SB, orgId).then((had) => {
       if (!live) return;
+      clearTimeout(tooSlow);
       const answered = !!had && (had.includes("want") || had.includes("no"));
       if (answered) markDone(orgId);
       if (!had || answered) { setState("hidden"); return; }
       setState("ask");
       setUnseen(!had.includes("seen"));
     });
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(tooSlow); };
   }, [orgId, ready]);
 
   // The card can start below the screen, so "seen" waits until half of it has really been on screen.

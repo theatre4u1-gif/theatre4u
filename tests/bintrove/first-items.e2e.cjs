@@ -196,6 +196,10 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
       await space.waitFor(); const before = await y(), h1 = (await space.boundingBox()).height; ok(await space.getByRole("button").count() === 0 && !t.log.interest.length, "its space is held, with nothing to tap or count yet");
       await card(t).waitFor(); ok(Math.abs(await y() - before) < 1 && Math.abs((await card(t).boundingBox()).height - h1) < 1, "nothing on the page moves when it arrives", [before, await y()]);
     });
+    run(`BinTrove · garage sale bin · ${label} · no reply`, { ...G, items: 4, interestDelay: 5000 }, async (t, ok) => {
+      const any = t.page.locator("[data-testid^=bt-garage]"); await any.waitFor(); await any.waitFor({ state: "detached", timeout: 4500 }); await t.page.waitForTimeout(3500);
+      ok(await any.count() === 0 && !t.log.interest.length, "the space closes after 3 seconds and a late reply doesn't bring it back");
+    });
     run(`BinTrove · garage sale bin · ${label} · no`, { ...G, items: 4, interest: ["seen"] }, async (t, ok) => { await card(t).getByRole("button", { name: "No thanks" }).click(); await settle(t); ok(await card(t).count() === 0 && said(t) === "no", "goes away, and seeing it again isn't saved twice", t.log.interest); });
     for (const [why, o] of [["2 items", { items: 2 }], ["already said yes", { items: 4, interest: ["seen", "want"] }], ["already said no", { items: 4, interest: ["seen", "no"] }], ["no table yet", { items: 4, interest: null }]])
       run(`BinTrove · garage sale bin · ${label} · hidden: ${why}`, { ...G, ...o }, async (t, ok) => { await settle(t); await t.page.waitForTimeout(800); ok(await t.page.locator("[data-testid^=bt-garage]").count() === 0 && !t.log.interest.length && /Old thing 1/.test(await t.page.locator("body").innerText()), "not shown, nothing saved", t.log.interest); });
