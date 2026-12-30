@@ -57,10 +57,25 @@ export function PaidPlanLine({ paid }) {
           : info.past_due
             ? <span style={{ color: RED, fontWeight: 600 }}>Your last payment didn't go through. Update your card to keep your plan.</span>
             : <>Renews on {day(info.renews_at)}, and you can cancel anytime before then.</>}
+        <AfterCancel info={info} />
       </div>}
       {paid.error && <div role="alert" style={{ color: MUT, marginBottom: 10 }}>We couldn't load your billing details. <button onClick={paid.load} style={{ background: "none", border: "none", padding: 0, color: TEAL, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>Try again</button></div>}
       <button onClick={manage} disabled={busy} style={{ ...plain, opacity: busy ? .6 : 1 }}>{busy ? "Opening…" : info?.ends_at ? "Manage or keep my plan" : "Manage or cancel"}</button>
       {err && <div role="alert" style={{ color: RED, fontWeight: 600, marginTop: 10 }}>{err}</div>}
+    </div>
+  );
+}
+
+// Changes aren't offered on a plan that is ending, so say how to get them back. Turning the plan back on brings
+// back only bigger or yearly plans (and it renews), so anyone who wants less is told to wait instead.
+function AfterCancel({ info }) {
+  const yearly = info.interval === "annual", top = info.plan === "home_plus", least = info.plan === "starter";
+  if (!info.ends_at || info.past_due || (top && yearly)) return null;
+  const more = yearly ? "a bigger plan" : top ? "to pay yearly" : "a bigger plan, or to pay yearly";
+  const less = [!least && "For a smaller plan", yearly && (least ? "To pay monthly" : "to pay monthly")].filter(Boolean).join(", or ");
+  return (
+    <div data-testid="bt-change-after-cancel" style={{ marginTop: 6 }}>
+      Want {more} before then? Press the button below and turn your plan back on. {top || (yearly && info.plan === "home") ? "That choice" : "Those choices"} will then show on this page.{less && " " + less + ", wait until this one ends, then pick it."}
     </div>
   );
 }
