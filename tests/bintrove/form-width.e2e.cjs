@@ -27,6 +27,7 @@ async function open(browser, brand, width, long) {
   const bins = [{ id: BIN, name: long ? "Garage shelf three, outdoor holiday lights and extension cords" : "Garage", code: null, location_type: "named", vertical: B.vertical }];
   const items = [{ id: "ccccccc1-0000-4000-8000-000000000001", name: "Warm white lights", location_id: BIN, location: "Garage", category: B.vertical === "home" ? "holiday" : "props", condition: "Good", size: "N/A", qty: 1, avail: "In Stock", mkt: "Not Listed", rent: 0, sale: 0, tags: long ? ["averyveryverylongtagwithoutanyspacesinitatallreally"] : [], img: null, org_id: ME, vertical: B.vertical, added: "2026-12-01T00:00:00Z" }];
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width < 1000, isMobile: width < 1000 });
+  await ctx.addInitScript((id) => sessionStorage.setItem("bt_quiet_first_" + id, "1"), ME); // past the one-button first screen
   await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${B.ref}-auth-token`, JSON.stringify(session)]);
   await ctx.route("**/*", async (route) => {
     const req = route.request(), u = new URL(req.url());

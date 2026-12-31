@@ -15,6 +15,7 @@ async function open(browser, { org, fn = () => ({ ok: true, plan: null }), phone
   const user = { id: ME, aud: 'authenticated', role: 'authenticated', email: 'test@example.com', user_metadata: {}, app_metadata: { provider: 'email' }, identities: [{ id: '1', provider: 'email' }], created_at: '2026-10-01T00:00:00Z' };
   const row = { id: ME, name: 'Test Home', email: 'test@example.com', owner_id: ME, plan: 'free', kind: 'home', home_plan: 'free', vertical: 'home', verticals_enabled: ['home'], org_type: 'home', account_status: 'active', onboarding_step: 9, created_at: '2026-10-01T00:00:00Z', ...org };
   const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 860 }, deviceScaleFactor: 2 });
+  await ctx.addInitScript(id => sessionStorage.setItem('bt_quiet_first_' + id, '1'), ME); // past the one-button first screen
   await ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [`sb-${REF}-auth-token`, JSON.stringify({ access_token: jwt, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: NOW + 86400, user })]);
   if (left) await ctx.addInitScript(k => { if (!sessionStorage.getItem('seen')) { sessionStorage.setItem('seen', '1'); sessionStorage.setItem('bt_checkout', k); } }, left);
   const calls = [], errors = []; let went = null;
