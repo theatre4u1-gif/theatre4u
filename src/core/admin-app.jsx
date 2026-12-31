@@ -11,6 +11,7 @@ import { ProgramsDashboard } from "./admin-programs.jsx";
 import { UsageDashboard } from "./admin-usage.jsx";
 import { WatchDashboard } from "./admin-watch.jsx"; // reports + at-risk + data health + feedback
 import { MoneyDashboard } from "./admin-money.jsx"; // Billing + Break-even + Bookkeeping
+import { ItemsShortNotice } from "./ui.jsx";
 import { AdminHub } from "./admin.jsx"; // the full in-app operations hub (users, leads, payments, feedback, labels, programs, accounts, districts, tools)
 
 const PAGE_BG = "#f4f1ea";
@@ -196,6 +197,7 @@ export function AdminApp() {
           ))}
         </div>
       )}
+      <ItemsShortNotice/>
       <main style={{ padding: "26px 20px 60px" }}>
         {mod === "overview" && <OverviewDashboard key={refreshKey} door={door} />}
         {mod === "programs" && <ProgramsDashboard key={refreshKey} door={door} />}

@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { APP_HOST, IS_BINTROVE, SUPABASE_URL } from "./config.js";
 import { SB, callEdgeFn } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { Modal, HeroImg, CatCard, CatThumb } from "./ui.jsx";
 import { Ic } from "./icons.jsx";
 import { EM } from "./messages.js";
@@ -428,7 +429,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     else if(sortBy==="number") q=q.order("item_number",{ascending:true,nullsFirst:false}).order("display_id",{ascending:true});
     else if(sortBy==="department") q=q.order("vertical",{ascending:true,nullsFirst:false}).order("added",{ascending:false});
     else q=q.order("added",{ascending:false});
-    return q;
+    return q.order("id"); // settles ties (imports share one time), so Load more never repeats or skips an item
   };
   useEffect(()=>{
     if(!userId) return;
@@ -1137,7 +1138,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
           </div>
         </div>
       </Modal>}
-      {showImport&&<CSVImport userId={userId} vertical={vVertical} onClose={()=>setShowImport(false)} onImport={async()=>{setShowImport(false);const{data}=await SB.from("items").select("*").eq("org_id",userId).order("added",{ascending:false}).limit(2000);if(data&&onImported)onImported(data);refetch();}}/>}
+      {showImport&&<CSVImport userId={userId} vertical={vVertical} onClose={()=>setShowImport(false)} onImport={async()=>{setShowImport(false);const{data,error}=await loadAll(()=>SB.from("items").select("*").eq("org_id",userId).order("added",{ascending:false}));if(data&&!error&&onImported)onImported(data);refetch();}}/>}
       {showBulk&&<BulkPhotoAdd userId={userId} vertical={vVertical} cats={vCATS} onClose={()=>setShowBulk(false)} onImport={(data)=>{if(onImported)onImported(data);refetch();}}/>}
       {showBatch&&<BatchScanModal presetBinId={IS_BINTROVE?(locFilter!=="all"?locFilter:null):null} userId={userId} cats={vCATS} vertical={vVertical} conds={getVertical(vVertical).conditions} onClose={()=>setShowBatch(false)} onAdd={onAdd} onDone={(saved)=>{setShowBatch(false);refetch();if(saved)showSaved(saved.count,saved.name,saved.bin,saved.ids,saved.mixed);}}/>}
     </div>
