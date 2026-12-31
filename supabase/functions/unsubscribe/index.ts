@@ -6,6 +6,9 @@
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+// BinTrove's own project only. Supabase shows a function's page as raw code, so BinTrove sends people to a page on
+// its website, which must be live first: check it says "BinTrove emails", since a missing page shows the home page. The schools project doesn't match this and works as before.
+const BINTROVE_PAGE = SUPABASE_URL.includes("//mdwuholylehviwezmadf.") ? "https://bintrove.com/bintrove-email.html" : "";
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 // Some mail gateways / link rewriters deliver the unsubscribe link with the token
@@ -108,7 +111,7 @@ Deno.serve(async (req) => {
     } else {
       const candidate = decoded && TOKEN_PREFIX.test(decoded) ? decoded : (TOKEN_PREFIX.test(rawSeg) ? rawSeg : "");
       if (candidate) {
-        const full = await resolvePrefix(candidate);
+        const full = await resolvePrefix(candidate).catch((e) => { if (BINTROVE_PAGE) return null; throw e; });
         if (full) {
           console.log(`unsubscribe: recovered token from partial "${rawSeg}"`);
           token = full;
@@ -121,6 +124,15 @@ Deno.serve(async (req) => {
   if (req.method === "POST") {
     if (UUID.test(token)) await setOptOut(token, true);
     return new Response("ok", { status: 200 });
+  }
+
+  // After the # so the website never receives it.
+  const goTo = (say: string) => new Response(null, { status: 303, headers: { Location: `${BINTROVE_PAGE}#${say}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  if (BINTROVE_PAGE) {
+    if (!UUID.test(token)) return goTo("problem");
+    const on = action === "resubscribe";
+    if (!(await setOptOut(token, !on).catch(() => false))) return goTo("problem");
+    return goTo(on ? "on" : `off.${token}`);
   }
 
   const html = (h: string, m: string, e = "") =>
