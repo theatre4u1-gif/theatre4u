@@ -9,6 +9,7 @@ import { usp } from "../lib/backgrounds.js";
 import { getVertical } from "../lib/verticals.js";
 import { fmt$ } from "./helpers.js";
 import { AdminContentReports } from "./admin-reports.jsx";
+import { LlcRevenueTable } from "./admin-llc-revenue.jsx";
 
 // Admin module — building-block forms/widgets. The big admin cluster (AdminHub, etc.) will join this file.
 
@@ -3491,6 +3492,8 @@ export function AdminPaymentsTab() {
   const [loading,  setLoading]  = useState(true);
   const [year,     setYear]     = useState(new Date().getFullYear());
   const [view,     setView]     = useState("all"); // all | succeeded | failed | refunded
+  const [rev,      setRev]      = useState(undefined); // get_llc_revenue; null when it could not be read
+  useEffect(()=>{ SB.rpc("get_llc_revenue").then(({data})=>setRev(data||null)); },[]);
 
   useEffect(()=>{
     (async()=>{
@@ -3513,8 +3516,6 @@ export function AdminPaymentsTab() {
   const filtered = view==="all" ? payments
     : payments.filter(p => view==="refunded" ? p.refunded : p.status===view);
 
-  const totalRevenue  = payments.filter(p=>p.status==="succeeded"&&!p.refunded).reduce((s,p)=>s+(p.amount_cents||0),0);
-  const totalRefunded = payments.filter(p=>p.refunded).reduce((s,p)=>s+(p.refund_amount_cents||0),0);
   const totalFailed   = payments.filter(p=>p.status==="failed").length;
 
   const card = {background:"var(--parch)",border:"1px solid var(--border)",borderRadius:10,padding:"14px 16px"};
@@ -3525,7 +3526,7 @@ export function AdminPaymentsTab() {
         <div>
           <h3 style={{fontFamily:"var(--serif)",fontSize:22,marginBottom:4}}>Payment History</h3>
           <p style={{fontSize:13,color:"var(--muted)"}}>
-            Every Stripe payment, subscription, and refund — recorded automatically.
+            Artstracker LLC revenue by brand, then the school payment log.
           </p>
         </div>
         {/* Year selector for archiving */}
@@ -3544,11 +3545,12 @@ export function AdminPaymentsTab() {
         </div>
       </div>
 
+      {rev && <div style={{marginBottom:20}}><LlcRevenueTable data={rev}/></div>}
+      {rev===null && <p style={{fontSize:13,color:"var(--red)",marginBottom:20}}>Couldn't load revenue. Reload the page to try again.</p>}
+
       {/* Summary tiles */}
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:12,marginBottom:20}}>
         {[
-          {ico:"💰",label:"Revenue "+year, val:fmt$(totalRevenue), color:"#4caf50"},
-          {ico:"↩️",label:"Refunded",      val:fmt$(totalRefunded),color:"#e53935"},
           {ico:"❌",label:"Failed",        val:totalFailed+" payments",color:"var(--muted)"},
           {ico:"📋",label:"Total events",  val:payments.length+" logged",color:"var(--goldink)"},
         ].map(k=>(

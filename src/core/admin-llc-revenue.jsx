@@ -1,4 +1,4 @@
-// Artstracker LLC revenue table: one total, one line per brand. Used by Money and Pulse.
+// Artstracker LLC revenue table: one total, one line per brand. Used by Money, Pulse and Admin Hub > Payments.
 import React from "react";
 import { revenueLines, pacificMonth, monthBefore } from "../lib/llc-revenue.js";
 
