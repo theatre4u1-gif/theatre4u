@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
+import { loadAll } from "./load-all.js";
+import { ShowMore, useShowMore } from "./ui.jsx";
 import { CAT, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { APP_NAME, APP_EMAIL, APP_URL, IS_BINTROVE } from "./config.js";
@@ -96,15 +98,15 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
   useEffect(()=>{
     (async()=>{
       setLoadingItems(true);
-      const {data} = await SB.from("items")
+      const {data} = await loadAll(()=>SB.from("items")
         .select("id,name,category,location,location_id,display_id,added,condition,qty,img,size")
-        .eq("org_id",userId).order("added",{ascending:false}).limit(500);
+        .eq("org_id",userId).order("added",{ascending:false}));
 
       // Also load claimed labels so we know which items already have a physical label
-      const {data:claimed} = await SB.from("label_pool")
+      const {data:claimed} = await loadAll(()=>SB.from("label_pool")
         .select("code,item_id")
         .eq("org_id",userId)
-        .eq("status","claimed");
+        .eq("status","claimed"), "code");
 
       // Build a map: item_id → label code
       const labelMap = {};
@@ -164,6 +166,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
 
   const allEntries = mode==="items" ? myItems.map(normItem) : myLocations.map(normLoc);
   const filtered = allEntries.filter(e => !search || e.search.includes(search.toLowerCase()));
+  const [shownCount, showMore] = useShowMore(mode+"|"+search);
   const selectedEntries = () => allEntries.filter(e=>selected.includes(e.id));
   const toggleSel = id => setSelected(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
   const selAll    = () => setSelected(filtered.map(e=>e.id));
@@ -697,7 +700,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
                       :(myLocations.length===0?"Add storage boxes and locations in the Locations tab first — then print their labels here.":"No locations match your search.")}
                   </div>
                 ):(
-                  filtered.map(e=>{
+                  filtered.slice(0,shownCount).map(e=>{
                     const isSel = selected.includes(e.id);
                     return(
                       <div key={e.id} onClick={()=>toggleSel(e.id)}
@@ -728,6 +731,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
                     );
                   })
                 )}
+                <ShowMore shown={shownCount} total={filtered.length} onMore={showMore}/>
               </div>
             )}
             <div style={{fontSize:12,color:"var(--muted)"}}>

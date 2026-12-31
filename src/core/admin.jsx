@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { SB, callEdgeFn } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { EM } from "./messages.js";
-import { Modal, CatCard } from "./ui.jsx";
+import { Modal, CatCard, ShowMore, useShowMore } from "./ui.jsx";
 import { CAT, CATS, CONDS, itemCat } from "./inventory.js";
 import { stripeLink } from "./plans.js";
 import { usp } from "../lib/backgrounds.js";
@@ -1569,6 +1570,7 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
   const [distSchoolF,setDistSchoolF]= useState("all");
   const [distProgF,  setDistProgF]  = useState("all");
   const [distLoading,setDistLoading]= useState(false);
+  const [distShown,  showMoreDist]  = useShowMore(distView+"|"+distSchoolF+"|"+distProgF);
   const [distFund,   setDistFund]   = useState({ sources:[], exps:[], prop28:[] }); // district-wide funding report data
   const [distFundLoading,setDistFundLoading]= useState(false);
   const [fundSchoolF,setFundSchoolF]= useState("all");
@@ -1727,10 +1729,11 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
     // Load item counts per school
     const ids = (schoolData || []).map(s => s.id);
     if (ids.length > 0) {
-      const { data: itemData } = await SB.from("items")
-        .select("org_id").in("org_id", ids);
+      // Counted by the database, one school at a time: a list of rows stops at 1,000.
+      const counts = await Promise.all(ids.map(id =>
+        SB.from("items").select("id", { count: "exact", head: true }).eq("org_id", id)));
       const c = {};
-      (itemData || []).forEach(i => { c[i.org_id] = (c[i.org_id] || 0) + 1; });
+      ids.forEach((id, i) => { c[id] = counts[i].count || 0; });
       setItemCounts(c);
     }
 
@@ -1745,9 +1748,9 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
     if (!district || !schools.length) return;
     setDistLoading(true);
     const ids = schools.map(sc => sc.id);
-    const { data } = await SB.from("items")
+    const { data } = await loadAll(() => SB.from("items")
       .select("id,name,category,condition,qty,avail,location,img,vertical,low_stock_threshold,org_id,orgs(name,vertical)")
-      .in("org_id", ids).order("added",{ascending:false}).limit(500);
+      .in("org_id", ids).order("added",{ascending:false}));
     setDistItems(data || []);
     setDistLoading(false);
   }, [district, schools]);
@@ -2093,7 +2096,7 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
                         <th key={h} style={{padding:"8px 10px",textAlign:"left",color:"var(--muted)",fontWeight:700,fontSize:11,textTransform:"uppercase",letterSpacing:.5,whiteSpace:"nowrap"}}>{h}</th>
                       ))}
                     </tr></thead>
-                    <tbody>{fi.map(item=>(
+                    <tbody>{fi.slice(0,distShown).map(item=>(
                       <tr key={item.id} style={{borderBottom:"1px solid var(--border)"}}>
                         <td style={{padding:"8px 10px",whiteSpace:"nowrap",fontSize:12}}>{item.orgs?.name||"—"}</td>
                         <td style={{padding:"8px 10px"}}>{getVertical(item.orgs?.vertical||item.vertical||"theatre").icon}</td>
@@ -2106,10 +2109,11 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
                       </tr>
                     ))}</tbody>
                   </table>
+                  <ShowMore shown={distShown} total={fi.length} onMore={showMoreDist}/>
                 </div>
               );
-              return(
-                <div className="inv-grid">{fi.map(item=>(
+              return(<>
+                <div className="inv-grid">{fi.slice(0,distShown).map(item=>(
                   <div key={item.id} className="inv-card">
                     <div className="inv-img">
                       {item.img?<img src={item.img} alt={item.name} loading="lazy"/>
@@ -2127,7 +2131,8 @@ export function DistrictDashboard({ user, plan, onSwitchSchool, isFacilitator = 
                     </div>
                   </div>
                 ))}</div>
-              );
+                <ShowMore shown={distShown} total={fi.length} onMore={showMoreDist}/>
+              </>);
             })()}
           </div>
         ) : (
@@ -2864,8 +2869,8 @@ export function AdminOrgInventoryEditor({ org, onBack }) {
   const [msg,     setMsg]     = useState("");
 
   useEffect(() => {
-    SB.from("items").select("*").eq("org_id", org.id)
-      .order("added", { ascending: false })
+    loadAll(() => SB.from("items").select("*").eq("org_id", org.id)
+      .order("added", { ascending: false }))
       .then(({ data }) => { setItems(data || []); setLoading(false); });
   }, [org.id]);
 
@@ -3679,7 +3684,7 @@ export function AdminProgramsTab({ orgs, currentUser, flash }) {
     setEditOrg({...org});
     setLoadingOrg(true);
     const [{ data: its }, { data: mems }, { data: invs }] = await Promise.all([
-      SB.from("items").select("id,name,category,display_id,location,condition,qty,avail,mkt,img").eq("org_id", org.id).order("display_id"),
+      loadAll(() => SB.from("items").select("id,name,category,display_id,location,condition,qty,avail,mkt,img").eq("org_id", org.id).order("display_id")),
       SB.from("org_members").select("user_id,email,role,joined_at").eq("org_id", org.id),
       SB.from("org_invites").select("id,email,role,join_code,token,expires_at,accepted_at,is_permanent").eq("org_id", org.id).order("created_at",{ascending:false}),
     ]);

@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { APP_NAME } from "./config.js";
 import { SB } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { Modal, Pager, FbShareBtn, HeroImg, CatCard } from "./ui.jsx";
 import { Ic } from "./icons.jsx";
 import { EM } from "./messages.js";
@@ -44,13 +45,13 @@ function Marketplace({items,org,plan="free",activeSchool=null,allSchoolsMode=fal
   const loadAllListings = useCallback(async()=>{
     setLoadingAll(true);
     // Join items with org info in one query
-    const{data,error}=await SB.from("items")
+    const{data}=await loadAll(()=>SB.from("items")
       .select("*, orgs:org_directory(name,location,state,zipcode,lat,lng,marketplace_enabled,vertical)")
       .neq("mkt","Not Listed")
       .neq("mkt","Private")
       .eq("avail","In Stock")
-      .order("added",{ascending:false});
-    if(!error&&data){
+      .order("added",{ascending:false}));
+    if(data){
       const flat=data
         .filter(i=>i.orgs?.marketplace_enabled !== false)
         .map(i=>({
