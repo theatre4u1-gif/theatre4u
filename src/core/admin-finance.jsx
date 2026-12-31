@@ -6,6 +6,7 @@
 // Stripe summary separately — that avoided double-counting revenue.
 import React, { useState, useEffect, useMemo } from "react";
 import { SB } from "./supabase.js";
+import { incomeByBrand, LLC_BRANDS } from "../lib/llc-revenue.js";
 
 const fmt = (c) => (c < 0 ? "-$" : "$") + (Math.abs(c || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDate = (iso) => iso ? new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—";
@@ -120,6 +121,7 @@ function parseChase(text) {
 
 export function BusinessFinance({ userId }) {
   const [rows, setRows] = useState(null);
+  const [payouts, setPayouts] = useState([]); // what each Stripe deposit was made of, by brand
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -132,7 +134,7 @@ export function BusinessFinance({ userId }) {
     if (error) { setErr(error.message); return; }
     setRows(data || []);
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); SB.rpc("get_llc_revenue").then(({ data }) => setPayouts(data?.payouts || [])); }, []);
   const flash = (t) => { setMsg(t); setTimeout(() => setMsg(""), 4000); };
 
   const addEntry = async () => {
@@ -192,7 +194,8 @@ export function BusinessFinance({ userId }) {
     const thisMonth = ymOf(new Date().toISOString());
     const mIncome = sum(inYear, r => r.type === "income" && ymOf(r.entry_date) === thisMonth);
     const mExpense = sum(inYear, r => r.type === "expense" && ymOf(r.entry_date) === thisMonth);
-    const byBrand = BRANDS.map(b => ({ b, inc: sum(inYear, r => r.type === "income" && (r.brand || "Shared / LLC") === b), exp: sum(inYear, r => r.type === "expense" && (r.brand || "Shared / LLC") === b) })).filter(x => x.inc || x.exp);
+    const incBrand = {}; inYear.filter(r => r.type === "income").forEach(r => Object.entries(incomeByBrand(r, payouts)).forEach(([b, c]) => { const k = BRANDS.includes(b) ? b : "Shared / LLC"; incBrand[k] = (incBrand[k] || 0) + c; }));
+    const byBrand = BRANDS.map(b => ({ b, inc: incBrand[b] || 0, exp: sum(inYear, r => r.type === "expense" && (r.brand || "Shared / LLC") === b) })).filter(x => x.inc || x.exp || LLC_BRANDS.includes(x.b));
     const byCat = {}; inYear.filter(r => r.type === "expense").forEach(r => { const k = r.category || "Uncategorized"; byCat[k] = (byCat[k] || 0) + (r.amount_cents || 0); });
     const cats = Object.entries(byCat).map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v);
     const months = []; for (let m = 1; m <= 12; m++) { const mm = `${year}-${String(m).padStart(2, "0")}`; months.push({ mm, label: new Date(year, m - 1, 1).toLocaleDateString(undefined, { month: "short" }), inc: sum(inYear, r => r.type === "income" && ymOf(r.entry_date) === mm), exp: sum(inYear, r => r.type === "expense" && ymOf(r.entry_date) === mm) }); }
@@ -201,7 +204,7 @@ export function BusinessFinance({ userId }) {
     const lastMonthImported = rows.some(r => r.source === "chase_import" && ymOf(r.entry_date) === lmKey);
     const years = Array.from(new Set(rows.map(r => yrOf(r.entry_date)))).sort().reverse();
     return { income, expense, equity, net: income - expense, mIncome, mExpense, byBrand, cats, months, lmKey, lastMonthImported, years, count: inYear.length };
-  }, [rows, year]);
+  }, [rows, year, payouts]);
 
   if (err) return <div style={{ padding: 24, color: "#c0392b" }}>Couldn't load finance: {err}</div>;
   if (!rows || !view) return <div style={{ padding: 24, color: "#888" }}>Loading finance…</div>;
@@ -264,15 +267,18 @@ export function BusinessFinance({ userId }) {
       </div>
 
       {view.byBrand.length > 0 && <>
-        <H>By brand ({year})</H>
+        <H>Artstracker LLC by brand ({year})</H>
         <div style={{ overflowX: "auto", border: "1px solid #e6e0d6", borderRadius: 10 }}>
           <table style={{ width: "100%", borderCollapse: "collapse", background: "#fff" }}>
             <thead><tr><th style={S.th}>Brand</th><th style={{ ...S.th, textAlign: "right" }}>Income</th><th style={{ ...S.th, textAlign: "right" }}>Expenses</th><th style={{ ...S.th, textAlign: "right" }}>Net</th></tr></thead>
             <tbody>{view.byBrand.map(b => (
               <tr key={b.b}><td style={S.td}>{b.b}</td><td style={{ ...S.td, textAlign: "right", color: "#1a7f37" }}>{fmt(b.inc)}</td><td style={{ ...S.td, textAlign: "right", color: "#c07a00" }}>{fmt(b.exp)}</td><td style={{ ...S.td, textAlign: "right", fontWeight: 700, color: (b.inc - b.exp) >= 0 ? "#1a7f37" : "#c0392b" }}>{fmt(b.inc - b.exp)}</td></tr>
-            ))}</tbody>
+            ))}
+              <tr style={{ background: "#faf7f1" }}><td style={{ ...S.td, fontWeight: 800 }}>Artstracker LLC total</td><td style={{ ...S.td, textAlign: "right", fontWeight: 800, color: "#1a7f37" }}>{fmt(view.income)}</td><td style={{ ...S.td, textAlign: "right", fontWeight: 800, color: "#c07a00" }}>{fmt(view.expense)}</td><td style={{ ...S.td, textAlign: "right", fontWeight: 800, color: view.net >= 0 ? "#1a7f37" : "#c0392b" }}>{fmt(view.net)}</td></tr>
+            </tbody>
           </table>
         </div>
+        <div style={{ fontSize: 12, color: "#9a9284", marginTop: 6 }}>Income is what reached the bank, after card fees. Each Stripe deposit is divided by what was in it; Stripe's own small fees show under Shared / LLC.</div>
       </>}
 
       {view.cats.length > 0 && <>

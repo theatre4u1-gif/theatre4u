@@ -4,6 +4,8 @@
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
 import { ProgramDetail } from "./admin-program.jsx";
+import { LlcRevenueTable, LlcPaymentsTable } from "./admin-llc-revenue.jsx";
+import { revenueLines } from "../lib/llc-revenue.js";
 import { doorOf, isCountableOrg, isPayingOrg, isFoundingOrg } from "../lib/admin-metrics.js";
 
 const fmtC = (c) => "$" + ((c || 0) / 100).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -66,8 +68,7 @@ const td = { fontSize: 13, color: "#3a3a3a", padding: "9px 10px", borderBottom: 
 
 export function BillingDashboard({ door = "all" }) {
   const [orgs, setOrgs] = useState(null);
-  const [rev, setRev] = useState([]);
-  const [pays, setPays] = useState([]);
+  const [rev, setRev] = useState(null); // get_llc_revenue: every brand; null when it could not be read
   const [err, setErr] = useState("");
   const [detailOrg, setDetailOrg] = useState(null);
   const [tab, setTab] = useState("money"); // money | founding | beta
@@ -78,18 +79,16 @@ export function BillingDashboard({ door = "all" }) {
     let alive = true;
     (async () => {
       try {
-        const [orgsRes, revRes, payRes, flagRes, distRes] = await Promise.all([
+        const [orgsRes, revRes, flagRes, distRes] = await Promise.all([
           SB.from("orgs").select("id,name,email,plan,plan_interval,vertical,signup_domain,temp_pro,founding_member,founding_rate_monthly,stripe_subscription_id,subscription_status,plan_expires_at,beta_end_date,account_status,deleted_at,created_at,district_id"),
-          SB.from("stripe_revenue_summary").select("month,revenue_cents,refunded_cents,successful_payments,unique_customers"),
-          SB.from("stripe_payments_current").select("org_name,customer_name,customer_email,amount_cents,plan,status,refunded,stripe_created_at").order("stripe_created_at", { ascending: false }).limit(100),
+          SB.rpc("get_llc_revenue"),
           SB.from("site_content").select("cvalue").eq("vertical", "global").eq("ckey", "billing_paused").maybeSingle(),
           SB.from("districts").select("id,max_schools"),
         ]);
         if (!alive) return;
         if (orgsRes.error) throw orgsRes.error;
         setOrgs((orgsRes.data || []).filter(o => !o.deleted_at));
-        setRev((revRes.data || []).slice().sort((a, b) => new Date(a.month) - new Date(b.month)));
-        setPays(payRes.data || []);
+        setRev(revRes.error ? null : revRes.data);
         setPaused(flagRes.data?.cvalue === "1");
         const dm = {}; (distRes.data || []).forEach(d => { dm[d.id] = d.max_schools; }); setDistMap(dm);
       } catch (e) { if (alive) setErr(e.message || String(e)); }
@@ -103,9 +102,8 @@ export function BillingDashboard({ door = "all" }) {
 
   const now = new Date();
   const preLaunch = now < new Date("2026-09-01T07:00:00Z");
-  const curRow = rev.find(r => { const m = new Date(r.month); return m.getFullYear() === now.getFullYear() && m.getMonth() === now.getMonth(); });
-  const revThisMonth = curRow ? (curRow.revenue_cents - (curRow.refunded_cents || 0)) : 0;
-  const rev6 = rev.slice(-6).reduce((a, r) => a + (r.revenue_cents - (r.refunded_cents || 0)), 0);
+  const months = rev?.months || [];
+  const chart = [...new Set(months.map(r => r.month))].sort().slice(-12).map(month => ({ month, total: revenueLines(months, m => m === month).total }));
   const shown = (door === "all" ? orgs : orgs.filter(o => doorOf(o) === door)).filter(isCountableOrg);
   const paying = shown.filter(isPayingOrg);
   const founding = shown.filter(isFoundingOrg);
@@ -124,7 +122,7 @@ export function BillingDashboard({ door = "all" }) {
 
   const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(200px,1fr))", gap: 14 };
   const H = ({ children }) => <h3 style={{ fontSize: 13, fontWeight: 800, color: "#6b6459", textTransform: "uppercase", letterSpacing: .5, margin: "26px 0 12px" }}>{children}</h3>;
-  const maxRev = Math.max(1, ...rev.slice(-12).map(r => r.revenue_cents || 0));
+  const maxRev = Math.max(1, ...chart.map(r => r.total));
 
   const nameLink = (o) => <span onClick={() => setDetailOrg(o)} style={{ fontWeight: 700, color: "#a5731f", cursor: "pointer", textDecoration: "underline" }}>{o.name || "(no name)"}</span>;
   const cohort = tab === "founding" ? founding : tab === "beta" ? betaExp : paying;
@@ -153,11 +151,10 @@ export function BillingDashboard({ door = "all" }) {
         </button>
       </div>
 
-      <H>Revenue{door !== "all" ? " (all sites — not split by door)" : ""}</H>
-      <div style={grid}>
-        <Card label="Revenue this month" value={fmtC(revThisMonth)} sub="net of refunds" accent="#1a7f37" />
-        <Card label="Revenue (last 6 mo)" value={fmtC(rev6)} sub="net of refunds" />
-        <Card label="Recurring at launch (est.)" value={fmtN(committed) + "/mo"} sub="founding + paying" accent="#c4922a" />
+      <H>Artstracker LLC revenue</H>
+      {rev ? <LlcRevenueTable data={rev} /> : <div style={{ color: "#c0392b", fontSize: 13 }}>Couldn't load revenue. Reload to try again.</div>}
+      <div style={{ ...grid, marginTop: 14 }}>
+        <Card label="Recurring at launch (est.)" value={fmtN(committed) + "/mo"} sub="founding + paying, Theatre4u and ArtsTracker" accent="#c4922a" />
         <Card label="Beta ending" value={betaExp.length} sub={nearestBeta ? "from " + fmtDate(nearestBeta) : "—"} accent="#c07a00" onClick={() => setTab("beta")} />
       </div>
 
@@ -168,14 +165,14 @@ export function BillingDashboard({ door = "all" }) {
         <Card label="Total programs" value={shown.length} />
       </div>
 
-      {rev.length > 0 && <>
-        <H>Revenue by month</H>
+      {chart.length > 0 && <>
+        <H>Revenue by month (all brands)</H>
         <div style={{ background: "#fff", border: "1px solid #e6e0d6", borderRadius: 12, padding: 18 }}>
           <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 90 }}>
-            {rev.slice(-12).map((r, i) => (
-              <div key={i} style={{ flex: 1, textAlign: "center" }}>
-                <div title={fmtC(r.revenue_cents)} style={{ height: Math.max(2, (r.revenue_cents / maxRev) * 76) + "px", background: "#c4922a", borderRadius: "3px 3px 0 0" }} />
-                <div style={{ fontSize: 9, color: "#9a9284", marginTop: 4 }}>{new Date(r.month).toLocaleDateString(undefined, { month: "short" })}</div>
+            {chart.map(r => (
+              <div key={r.month} style={{ flex: 1, textAlign: "center" }}>
+                <div title={fmtC(r.total)} style={{ height: Math.max(2, (r.total / maxRev) * 76) + "px", background: "#c4922a", borderRadius: "3px 3px 0 0" }} />
+                <div style={{ fontSize: 9, color: "#9a9284", marginTop: 4 }}>{new Date(r.month + "-15T12:00:00").toLocaleDateString(undefined, { month: "short" })}</div>
               </div>
             ))}
           </div>
@@ -204,17 +201,7 @@ export function BillingDashboard({ door = "all" }) {
       </div>
 
       <H>Recent payments</H>
-      <div style={{ overflowX: "auto", border: "1px solid #e6e0d6", borderRadius: 10 }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", background: "#fff" }}>
-          <thead><tr><th style={th}>Program</th><th style={th}>Amount</th><th style={th}>Plan</th><th style={th}>Status</th><th style={th}>Date</th></tr></thead>
-          <tbody>
-            {pays.length === 0 && <tr><td style={td} colSpan={5}>No payments recorded yet.</td></tr>}
-            {pays.slice(0, 50).map((p, i) => (
-              <tr key={i}><td style={td}>{p.org_name || p.customer_name || "—"}<div style={{ fontSize: 11.5, color: "#9a9284" }}>{p.customer_email || ""}</div></td><td style={{ ...td, fontWeight: 700 }}>{fmtC(p.amount_cents)}{p.refunded ? <span style={{ color: "#c0392b", fontSize: 11, fontWeight: 600 }}> (refunded)</span> : ""}</td><td style={td}>{p.plan || "—"}</td><td style={td}>{p.status || "—"}</td><td style={td}>{fmtDate(p.stripe_created_at)}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <LlcPaymentsTable rows={(rev?.recent || []).slice(0, 50)} />
       <div style={{ height: 30 }} />
     </div>
   );
