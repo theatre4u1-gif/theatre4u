@@ -378,14 +378,17 @@ function logScanFailure(orgId, reason, mode){
 // Same words as photoNotSaved / photoSignedOut in src/core/messages.js.
 const PHOTO_NOT_SAVED  = "That photo didn't save. Check your connection and try again. If it still won't save, try a different photo.";
 const PHOTO_SIGNED_OUT = "Your browser signed you out, so the photo couldn't be saved. Note down anything you typed, then reload the page, sign in, and add it again.";
+// Signed out for sure: no sign-in and no error. Offline, a sign-in due for renewal comes back empty WITH an
+// error; that person is still signed in, and telling them to reload would lose what they typed.
+async function reallySignedOut() {
+  try { const { data, error } = await SB.auth.getSession(); return !(data && data.session) && !error; } catch(e) { return false; }
+}
 // What to tell someone whose item didn't save. The sheet stays open, so they can try again.
 async function itemProblem(error) {
   console.error("Item not saved:", error);
   const cap = IS_BINTROVE && capMessage(error && error.message);
   if (cap) return cap;
-  let signedOut = false;
-  try { const { data } = await SB.auth.getSession(); signedOut = !(data && data.session); } catch(e) {}
-  return signedOut
+  return await reallySignedOut()
     ? "Your browser signed you out, so that couldn't be saved. Note down what you typed, then reload the page, sign in, and add it again."
     : "That didn't save. Check your connection and try again. Don't reload the page first, or you'll lose what you typed.";
 }
@@ -400,8 +403,7 @@ async function uploadPhoto(file, userId) {
   const { error } = await SB.storage.from("item-photos").upload(path, blob, { contentType:"image/jpeg", upsert:false });
   if (error) {
     console.error(error);
-    const { data: s } = await SB.auth.getSession();
-    if (!s?.session) photoProblem = PHOTO_SIGNED_OUT;
+    if (await reallySignedOut()) photoProblem = PHOTO_SIGNED_OUT;
     return null;
   }
   const { data } = SB.storage.from("item-photos").getPublicUrl(path);

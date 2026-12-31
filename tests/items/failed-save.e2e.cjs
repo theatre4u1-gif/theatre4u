@@ -42,6 +42,7 @@ async function open(browser, brand, url, { district = false } = {}) {
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const single = (req.headers().accept || "").includes("vnd.pgrst.object");
     const json = (body, status = 200, n = 1) => route.fulfill({ status, contentType: "application/json", headers: { ...cors, "content-range": `0-${Math.max(0, n - 1)}/${n}` }, body: JSON.stringify(body) });
+    if (t.offline) return route.abort("internetdisconnected");
     if (p.startsWith("/auth/")) return json(p === "/auth/v1/token" ? session : user);
     if (p.startsWith("/storage/")) return req.method() === "POST" ? json({ Key: "x", path: "x" }) : route.fulfill({ contentType: "image/jpeg", headers: cors, body: fs.readFileSync(PHOTO) });
     if (p === "/functions/v1/scan-item") return json({ suggestions: ["Red cape", "Top hat", "Walking cane"].map((name) => ({ name, category: "props", condition: "Good", quantity: 1 })), used: 1, limit: 50 });
@@ -136,6 +137,18 @@ const web = {
     await (surface === "website" ? web.add(t)() : app(t).last()).click(); await t.page.waitForTimeout(900);
     check(/signed you out/.test(t.dialogs.join()) && await web.name(t)().inputValue() === "Velvet cloak", `${l}: says to sign in, and keeps what was typed`, t.dialogs);
   });
+  // Offline with the sign-in due for renewal: still signed in, so never "you're signed out, reload" (that loses the typing).
+  for (const [surface, url] of [["website", "/"], ["phone page", "/app.html"]]) for (const what of ["item", "photo"]) step(`theatre4u ${surface}, offline with the sign-in due for renewal, ${what}`, "theatre4u", url, {}, async (t, l) => {
+    if (surface === "website") { await nav(t, /Inventory/); await menu(t, 0); } else { await t.page.locator(".fab").click(); await t.page.getByRole("button", { name: /Skip/ }).click(); }
+    await web.name(t)().fill("Velvet cloak"); t.offline = true;
+    await t.page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith("sb-") && x.endsWith("-auth-token")), s = JSON.parse(localStorage.getItem(k)); s.expires_at = Math.floor(Date.now() / 1000) - 60; localStorage.setItem(k, JSON.stringify(s)); });
+    if (what === "photo") await t.page.locator('input[type="file"]').last().setInputFiles(PHOTO); else await (surface === "website" ? web.add(t)() : app(t).last()).click();
+    for (let i = 0; i < 180 && !t.dialogs.length; i++) await t.page.waitForTimeout(500);
+    check(t.dialogs.length === 1 && /didn't save/.test(t.dialogs[0]) && !/signed you out/.test(t.dialogs[0]) && await web.name(t)().inputValue() === "Velvet cloak", `${l}: says it didn't save, not that they're signed out`, t.dialogs);
+    t.offline = false; if (what === "photo") return;
+    await (surface === "website" ? web.add(t)() : app(t).last()).click(); await t.page.waitForTimeout(2500);
+    check(await web.name(t)().count() === 0 && named(t, "Velvet cloak") === 1, `${l}: back online, trying again saves it once`, named(t, "Velvet cloak"));
+  });
   step("theatre4u website, Exchange listing", "theatre4u", "/", {}, async (t, l) => {
     await nav(t, /Exchange/); await t.page.waitForTimeout(800); await t.page.locator(".inv-card").filter({ hasText: "Old lamp" }).first().click(); await t.page.getByRole("button", { name: "Edit", exact: true }).last().click(); await t.page.waitForTimeout(400);
     await failThenSave(t, l, { name: web.name(t), save: web.edit(t) });
@@ -148,7 +161,7 @@ const web = {
     check(t.items.find((i) => i.name === "Velvet cloak")?.org_id === SCHOOL, `${l}: it's saved in the school, not the district`);
   });
   const next = async () => { while (jobs.length) await jobs.shift()(); };
-  await Promise.all([next(), next(), next(), next()]);
+  await Promise.all([next(), next(), next(), next(), next(), next()]);
   await browser.close();
   console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED"); process.exit(failed ? 1 : 0);
 })();
