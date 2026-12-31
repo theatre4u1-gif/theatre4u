@@ -63,3 +63,16 @@ Order: `20261230_first_steps.sql` first, so no step is missed; merge (the websit
 `weekend-reminder` pinned to the merge commit (`verify_jwt` false); the job; and last
 `20261230_weekend_reminders.sql`, because the button appears as soon as that table exists. Then call
 the function once with `dry_run`.
+
+# BinTrove staged SQL: item numbers past 999 (2026-12-31)
+
+**Status: STAGED, NOT APPLIED.** Applying it needs Bob's explicit yes. BinTrove project only.
+
+| File | What it is |
+|---|---|
+| `20261231_item_numbers_past_999.sql` | Lets new items be numbered 1000 and up. Before, an add could time out once a home passed 999 items (only Home Plus and the Move pass allow that many). Existing items keep their numbers. |
+| `rollback/20261231_item_numbers_past_999_rollback.sql` | Puts back the function exactly as it was live on Dec 31 2026. |
+| `tests/item-numbers-test.sh` | Tests both on a throwaway local Postgres. |
+
+Before applying: `md5(pg_get_functiondef(...))` of the live function should be `e876994f3227b910014c3e8491fb785f`.
+After: `d94960c4b696f3b02d64f6f05df6d411`. No website change is needed.
