@@ -490,6 +490,22 @@ function buildCats(vertical){
 // Pure functions (no SB / DOM) — unit-tested by src/core/app-html-active-org.test.js.
 // Department display names (from src/lib/verticals.js — resync if that changes)
 const VLABELS_M = {theatre:"Theatre", music:"Music", dance:"Dance", art:"Visual Art", booster:"Organization", home:"Home"};
+// Read EVERY matching row (same as src/core/load-all.js on the website, which says why).
+// BEGIN_LOAD_ALL
+const ROWS_PER_REQUEST = 1000;
+async function loadAll(makeQuery, key = "id") {
+  const rows = [], seen = new Set();
+  for (let from = 0; ; from += ROWS_PER_REQUEST) {
+    const page = () => makeQuery().order(key).range(from, from + ROWS_PER_REQUEST - 1);
+    let { data, error } = await page();
+    if (error) ({ data, error } = await page());
+    if (error) { console.error("Couldn't load every row:", error.message || error); return { data: rows.length ? rows : null, error }; }
+    for (const r of data || []) if (!seen.has(r[key])) { seen.add(r[key]); rows.push(r); }
+    if (!data || data.length < ROWS_PER_REQUEST) return { data: rows, error: null };
+  }
+}
+// END_LOAD_ALL
+
 // BEGIN_ACTIVE_PROGRAM_HELPERS
 function pickActiveProgram(ownedOrgs, memberRows, savedId, userId){
   // Owned entries (owner_id) take precedence over a membership on the same org.
@@ -2164,6 +2180,10 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
     if(catF!=="all") f=f.filter(i=>i.category===catF);
     return f;
   },[items,search,catF,binF]);
+  // Search and counts cover every item; the list draws 200 at a time so phones stay quick.
+  const listKey = search+"|"+catF+"|"+binF;
+  const [more, setMore] = useState({key:listKey,n:200});
+  const shown = more.key===listKey ? more.n : 200;
 
   const SubBar = ()=> IS_BINTROVE ? null : h("div",{style:{display:"flex",gap:6,margin:"0 0 10px"}},
     [["items","Items"],["rentals","Rentals"],["loans","Borrowed & Lent"]].map(([k,l])=>h("button",{key:k,onClick:()=>setSub(k),
@@ -2218,7 +2238,7 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
       filtered.length===0
         ? h("div",{className:"empty"},h("div",{className:"ei"},"📦"),h("h3",null,search?"No results":"No items yet"),h("p",null,search?"Try a different search.":"Add your first item to get started."))
         : h("div",{className:"card"},
-            filtered.map((item,i)=>{
+            filtered.slice(0,shown).map((item,i)=>{
               const cat=CAT[item.category]||CAT.other;
               const mktCls=item.mkt==="For Rent"?"mb-rent":item.mkt==="For Sale"?"mb-sale":item.mkt==="For Loan"?"mb-loan":item.mkt==="Rent or Sale"?"mb-both":"mb-none";
               return h("div",{key:item.id,className:"item-row",onClick:()=>onViewItem(item)},
@@ -2234,7 +2254,9 @@ function InventoryTab({items, onViewItem, onAddItem, userId, org, flash, onItemS
                   h("span",{style:{fontSize:11,color:"var(--faint)"}},"×",item.qty||1)
                 )
               );
-            })
+            }),
+            filtered.length>shown && h("div",{style:{padding:16,textAlign:"center"}},
+              h("button",{className:"btn btn-ghost",onClick:()=>setMore({key:listKey,n:shown+200})},"Show more (",(filtered.length-shown).toLocaleString()," left)"))
           )
     )
   );
@@ -2765,8 +2787,9 @@ function App() {
         CUSTOM_CATS_M = catRows || [];
         buildCats(av);
       }
-      const{data:itemData}=await SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}).limit(300);
+      const{data:itemData,error:itemErr}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
       if(itemData) setItems(itemData);
+      if(itemErr) showT("Some items didn't load. Close and reopen the app to try again.","err",8000);
       // Load Stage Points balance
       SB.rpc("get_credit_balance", { p_org_id: targetOrgId }).then(({data})=>{ if(data!=null) setPointBalance(data||0); }).catch(()=>{});
       setLoading(false);

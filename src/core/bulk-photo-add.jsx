@@ -2,6 +2,7 @@
 // Edit name/category/qty in a grid, then save them all at once.
 import React, { useState, useRef } from "react";
 import { SB } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { Modal } from "./ui.jsx";
 import { uid } from "./helpers.js";
 import { uploadPhoto, CameraCapture } from "./items.jsx";
@@ -67,8 +68,8 @@ export function BulkPhotoAdd({ userId, vertical = "theatre", cats = [], onClose,
       alert("Couldn't save the items. " + (error.message || "Please try again."));
       return;
     }
-    const { data } = await SB.from("items").select("*").eq("org_id", userId).order("added", { ascending: false });
-    if (data && onImport) onImport(data);
+    const { data, error: loadError } = await loadAll(() => SB.from("items").select("*").eq("org_id", userId).order("added", { ascending: false }));
+    if (data && !loadError && onImport) onImport(data);
     onClose();
   };
 

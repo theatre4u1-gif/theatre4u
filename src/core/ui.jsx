@@ -16,6 +16,19 @@ export const LogoMarkLight = ({size=40}) => (
 );
 
 // Shared UI primitives — extracted from App.jsx
+// Long lists hold every item but draw 200 at a time, so a program with thousands stays quick.
+// `resetKey` is whatever the list is filtered by: a new search starts from the top again.
+export function useShowMore(resetKey, step=200){
+  const [st,setSt]=useState({key:resetKey,n:step});
+  const n=st.key===resetKey?st.n:step;
+  return [n,()=>setSt({key:resetKey,n:n+step})];
+}
+export function ShowMore({shown,total,onMore}){
+  if(total<=shown) return null;
+  return <div style={{padding:16,textAlign:"center"}}>
+    <button type="button" className="btn btn-o" onClick={onMore}>Show more ({(total-shown).toLocaleString()} left)</button>
+  </div>;
+}
 export function Pager({total,page,per,onPage}){
   const pages=Math.ceil(total/per);if(pages<=1)return null;
   const s=Math.max(1,page-2),e=Math.min(pages,page+2),nums=[];

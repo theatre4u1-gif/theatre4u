@@ -1,6 +1,7 @@
 // APP ROOT — the main authenticated app shell/router. Extracted from App.jsx.
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { SB, activateDemoStore, callEdgeFn } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { getVertical, getCats, getCatGfx, VERTICALS_LIST, getExchangeName, getTerm } from "../lib/verticals.js";
 import { US_STATES, STATE_NAMES, zipToCoords, milesBetween, geocodeLocation } from "../lib/geo.js";
 import { BG, usp } from "../lib/backgrounds.js";
@@ -133,6 +134,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     };
   }, []);
   const [items,setItems]   = useState([]);
+  const [itemsShort,setItemsShort] = useState(false); // some items could not be loaded, so totals would be wrong
   const [org,setOrg]       = useState({name:"",type:"",email:"",phone:"",location:"",bio:""});
   const [plan,setPlanState] = useState("free"); // derived from org.plan
   const [page,setPage]     = useState("dashboard");
@@ -162,6 +164,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [creditBalance, setCreditBalance] = useState(0);
   const [onboardingStep, setOnboardingStep] = useState(null); // null=loading, 0-4
   const [schoolItems,setSchoolItems]     = useState([]);
+  const [schoolItemsShort,setSchoolItemsShort] = useState(false);
+  const wantedSchool = useRef(null);
   const [schoolLoading,setSchoolLoading] = useState(false);
   const [custCatVer,setCustCatVer] = useState(0); // bumped when custom categories reload, forces re-render
   const [facDistrict,setFacDistrict]= useState(null); // district this user facilitates (full-edit browse), or null
@@ -471,8 +475,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
           }catch(_){}
         }
       }catch(_){}
-      const{data:itemData}=await SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}).limit(2000);
+      const{data:itemData,error:itemErr}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
       if(itemData) setItems(itemData);
+      setItemsShort(!!itemErr);
       // Facilitator detection — if this user facilitates a district, load it + its schools (full-edit browse)
       const { data: facRows } = await SB.from("district_members")
         .select("district_id").eq("user_id", user.id).eq("role","facilitator").limit(1);
@@ -784,11 +789,15 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // Switch into a school's context (district admin only)
   const switchSchool = useCallback(async (school) => {
+    wantedSchool.current = school?.id || null;
+    setSchoolItemsShort(false);
     if (!school) { setActiveSchool(null); setSchoolItems([]); return; }
     setActiveSchool(school);
     setSchoolLoading(true);
-    const { data } = await SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false });
+    const { data, error } = await loadAll(() => SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false }));
+    if (wantedSchool.current !== school.id) return; // they have already moved on to another school
     setSchoolItems(data || []);
+    setSchoolItemsShort(!!error);
     setSchoolLoading(false);
     setPage("inventory");
     setMob(false);
@@ -1314,6 +1323,12 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   <strong>New Year offer: 20% off Pro for a year.</strong> $12/month for 12 months, then $15/month. Or $120 for the first year, then $150/year. Offer ends January 31.
                 </div>
                 <button className="btn btn-g btn-sm" onClick={()=>nav("settings")}>See plans</button>
+              </div>
+            )}
+            {(activeSchool ? schoolItemsShort : itemsShort)&&(
+              <div data-testid="items-short" role="alert" style={{background:"rgba(212,168,67,.14)",border:"1px solid rgba(212,168,67,.45)",borderRadius:10,margin:"16px 24px 0",padding:"12px 18px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+                <div style={{flex:"1 1 240px",fontSize:13.5,lineHeight:1.5}}><strong>Some of your items didn't load.</strong> Nothing is lost, but totals, reports and labels may be missing items until you reload.</div>
+                <button className="btn btn-g btn-sm" onClick={()=>window.location.reload()}>Reload</button>
               </div>
             )}
             {/* Post-payment success banner */}
