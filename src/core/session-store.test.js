@@ -65,7 +65,7 @@ describe.each([["website", webStore], ["phone app", phoneStore]])("%s", (_, make
     const token = b64({ alg: "HS256", typ: "JWT" }) + "." + b64({ sub: "u", role: "authenticated", exp }) + ".c2ln";
     const d = disk(), sent = [];
     d.setItem(KEY, JSON.stringify({ access_token: token, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: exp, user: { id: "u" } }));
-    const sb = createClient("https://test.supabase.co", "anon-key", { auth: { storage: makeStore(() => d), storageKey: KEY, autoRefreshToken: false },
+    const sb = createClient("https://test.supabase.co", "anon-key", { auth: { storage: makeStore(() => d), storageKey: KEY, autoRefreshToken: false }, realtime: { transport: class {} }, // unused here; Node 20 has no WebSocket of its own
       global: { fetch: async (u, o) => { sent.push(new Headers(o.headers).get("authorization")); return new Response("{}", { status: 200 }); } } });
     expect((await sb.auth.getSession()).data.session.user.id).toBe("u");
     d.m.clear();
