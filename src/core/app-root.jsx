@@ -25,7 +25,8 @@ import { ExternalLoans } from "./external-loans.jsx";
 import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBTITLE, APP_EMAIL, APP_URL, ADMIN_EMAILS, isAdminEmail, ADMIN_EMAIL, LOGO_ICON, FAVICON, TOUCH_ICON, LOGO_FULL, LOGO_MARK, SUPABASE_URL } from "./config.js";
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
 import { ClosedHome } from "./bintrove-close.jsx";
-import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
+import { recordSignup, isBrandNew } from "./bintrove-signup.js";
+import { wantsFirstPhoto, takePhotoLink } from "./bintrove-first-steps.js";
 import { saveScan, takeScan } from "./bintrove-scan.js";
 import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
@@ -140,7 +141,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [addSignal,setAddSignal] = useState(0); // bump to auto-open the Add-Item form on the inventory page
   const [closedHome,setClosedHome] = useState(null); // BinTrove: this person closed their account
   const [binSignal,setBinSignal] = useState(0); // BinTrove: bump to open "Add a bin" there. All three go back to 0 once used.
-  const [scanSignal,setScanSignal] = useState(0); // BinTrove: bump to auto-open "Scan several items" there
+  const [photoSignal,setPhotoSignal] = useState(0); // BinTrove: bump to open the one-button "take a photo" screen there
+  const itemsKnown = useRef(false); // the item list loaded, so "nothing saved" is a fact and not a failed request
   const [deepLinkItem,setDeepLinkItem] = useState(null); // scanned item id → open its detail in-app
   const [legalPage,setLegalPage] = useState(null);
   const [mob,setMob]       = useState(false);
@@ -242,18 +244,20 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     return()=>subscription.unsubscribe();
   },[]);
 
-  // First-run activation: once a brand-new BinTrove account finishes loading, jump straight
-  // to the inventory page with the Add-Item dialog open, so the user lands on "add your first
-  // item" instead of hunting for it. One-shot, gated by a flag set at account creation.
+  // BinTrove: a home with nothing saved opens on one button, "Take a photo of what's in one bin", and so
+  // does the reminder email's link. Looked at once per visit. A scanned label, an invite to another home
+  // or coming back from paying goes first.
+  const firstLook=useRef(false);
   useEffect(()=>{
-    if(!loaded || !IS_BINTROVE) return;
-    let flag=null; try{ flag=sessionStorage.getItem("bt_open_add_first"); }catch(e){}
-    if(flag){
-      try{ sessionStorage.removeItem("bt_open_add_first"); }catch(e){}
-      setPage("inventory");
-      if(flag==="scan") setScanSignal(n=>n+1); else setAddSignal(n=>n+1);
-    }
-  },[loaded]);
+    if(!loaded || !user){ firstLook.current=false; return; } // someone else may sign in on this page next
+    if(!IS_BINTROVE || demoStore || firstLook.current) return;
+    firstLook.current=true;
+    const fromLink=takePhotoLink();
+    let paid=false; try{ paid=/[?&](payment_success|session_id|paid|cancelled)=/.test(window.location.search) || !!sessionStorage.getItem("bt_returned"); }catch(e){}
+    if(!wantsFirstPhoto({ org, itemCount:items.length, itemsKnown:itemsKnown.current, fromLink, busy: !!(homeInvite||publicItemId||deepLinkLocation||deepLinkItem||paid) })) return;
+    setPage("inventory"); setPhotoSignal(n=>n+1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[loaded, user]);
 
   // ── On load: if ?signin=1 or ?signup=1 in URL, open auth modal immediately ──
   useEffect(()=>{
@@ -449,7 +453,6 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // BinTrove: first load of a brand-new household. A database trigger creates the org with
       // the login, so this (not the "no org" branch above) is where every new home passes through.
       if(IS_BINTROVE && orgData && !realMembership && isBrandNew(orgData.created_at)){
-        if(!homeInvite) startFirstRun(orgData.id); // someone joining another home isn't here to add a first item
         recordSignup(SB, orgData.id, user.app_metadata?.provider || "email");
       }
       // OAuth (Google) login tracking — the password path logs at sign-in; OAuth redirects skip
@@ -476,6 +479,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         }
       }catch(_){}
       const{data:itemData}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
+      itemsKnown.current=!!itemData;
       if(itemData) setItems(itemData);
       // Facilitator detection — if this user facilitates a district, load it + its schools (full-edit browse)
       const { data: facRows } = await SB.from("district_members")
@@ -1404,9 +1408,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     }}/>}
                   {page==="messages"    && <Messages userId={activeOrgId} orgName={org?.name} openConvId={openConvId} onClearOpenConv={()=>setOpenConvId(null)} onUnreadChange={async()=>{ const{count}=await SB.from("messages").select("id",{count:"exact",head:true}).eq("read",false).neq("sender_id",activeOrgId); setUnreadCount(count||0); }}/>}
                   {page==="dashboard"   && (IS_BINTROVE
-                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }} openAddBin={()=>{ setBinSignal(n=>n+1); nav("inventory"); }}/>
+                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }} openAddBin={()=>{ setBinSignal(n=>n+1); nav("inventory"); }} openPhoto={()=>{ setPhotoSignal(n=>n+1); nav("inventory"); }}/>
                     : <Dashboard   items={vItems} org={viewOrg} plan={plan} pointBalance={creditBalance} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} goMarketplace={()=>nav("marketplace")} goCommunity={()=>nav("community")} goProfile={()=>nav("profile")} goPoints={()=>nav("points")}/>)}
-                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null} onRemoved={ids=>{ const gone=new Set(ids); setItems(p=>p.filter(x=>!gone.has(x.id))); }} onItemsPatched={(ids,patch)=>{ const hit=new Set(ids); setItems(p=>p.map(x=>hit.has(x.id)?{...x,...patch}:x)); }} openBinSignal={binSignal} onSignalsUsed={IS_BINTROVE?()=>{ setAddSignal(0); setScanSignal(0); setBinSignal(0); }:null}/>}
+                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openPhotoSignal={photoSignal} onLookAround={()=>nav("dashboard")} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null} onRemoved={ids=>{ const gone=new Set(ids); setItems(p=>p.filter(x=>!gone.has(x.id))); }} onItemsPatched={(ids,patch)=>{ const hit=new Set(ids); setItems(p=>p.map(x=>hit.has(x.id)?{...x,...patch}:x)); }} openBinSignal={binSignal} onSignalsUsed={IS_BINTROVE?()=>{ setAddSignal(0); setPhotoSignal(0); setBinSignal(0); }:null}/>}
                   {page==="inventory"   && activeSchool && (
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>

@@ -340,7 +340,7 @@ function StorageRack({ loc, items, onUpdate }) {
 }
 
 // ── Main LocationsPanel ─────────────────────────────────────────────────────
-export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre", canPublish=true, startAdd=false, onAddStarted }) {
+export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre", canPublish=true, startAdd=false, onAddStarted, onBinMade=null }) {
   const [locations,    setLocations]    = useState([]);
   const [loading,      setLoading]      = useState(true);
   const [modal,        setModal]        = useState(null);
@@ -382,7 +382,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
         if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash(canPublish ? "You've reached your plan's bin limit — upgrade in Account to add more." : "This home has reached its plan's bin limit. Its owner can upgrade to add more.");
         else flash("❌ " + EM.fundingSave.body);
       }
-      else { setLocations(p => [...p, data]); binsChanged(); setActiveRoom(data.id); flash(IS_BINTROVE?"✓ "+data.name+" added":"✓ Location added"); setModal(null); }
+      else { setLocations(p => [...p, data]); binsChanged(); setActiveRoom(data.id); flash(IS_BINTROVE?"✓ "+data.name+" added":"✓ Location added"); setModal(null); onBinMade?.(data); }
     }
     setSaving(false);
   };

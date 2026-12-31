@@ -12,6 +12,7 @@ import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey } from "./helpers.js";
 import { captureHomeInvite, inviteError, inviteLink } from "./home-sharing.js";
 import { recordSignup, isInAppBrowser, isHolidayPath } from "./bintrove-signup.js";
+import { photoLinkWaiting } from "./bintrove-first-steps.js";
 import { BinTroveHolidayHeader, BinTroveHolidayMore } from "./bintrove-holiday.jsx";
 
 // BinTrove palette (kept inline so it never depends on the school CSS vars).
@@ -21,7 +22,7 @@ const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", C
 // household that printed them, so those visits open on sign-in instead of sign-up.
 // invite: what home_invite_info said about the household invite link that brought them here.
 export function BinTroveAuthScreen({ onAuth, scanned = null, invite = null }) {
-  const [mode, setMode] = useState(scanned ? "login" : "signup"); // consumers land on sign-up
+  const [mode, setMode] = useState(scanned || photoLinkWaiting() ? "login" : "signup"); // consumers land on sign-up; a label or the reminder email means they have an account
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
   const [name, setName] = useState("");               // the person's name
