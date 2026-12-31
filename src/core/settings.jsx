@@ -978,7 +978,7 @@ export function Settings({ org, setOrg, onSeed, user, userId, items, setItems, p
         <div className="card card-p" style={{marginBottom:20}}>
           <div className="sh"><h2>Plans</h2><p>Choose the right plan for your program.</p></div>
           {/* Billing toggle */}
-          <UpgradePlans userId={userId} userEmail={userEmail} plan={plan}/>
+          <UpgradePlans userId={userId} userEmail={userEmail} plan={plan} isMember={!!memberRole}/>
           {/* Manage / Cancel billing — only for users with a real Stripe subscription */}
           {org?.stripe_subscription_id && !isAdminEmail(userEmail) && (
             <div style={{marginTop:20,paddingTop:16,borderTop:"1px solid var(--bd)"}}>

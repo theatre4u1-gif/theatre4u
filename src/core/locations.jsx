@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { APP_NAME, APP_URL, IS_BINTROVE } from "./config.js";
 import { SB } from "./supabase.js";
+import { binsChanged } from "./bin-link.js";
 import { Modal } from "./ui.jsx";
 import { EM } from "./messages.js";
 import { CAT, itemCat } from "./inventory.js";
@@ -53,7 +54,9 @@ function RoomMap({ loc, items, userId, onUpdate, vertical="theatre" }) {
     const path = `${userId}/${loc.id}.${ext}`;
     const { error } = await SB.storage.from("room-photos").upload(path, file, { upsert: true, contentType: file.type });
     if (!error) {
-      const { data: { publicUrl } } = SB.storage.from("room-photos").getPublicUrl(path);
+      const { data } = SB.storage.from("room-photos").getPublicUrl(path);
+      // The file keeps its name when replaced, so version the URL or browsers show the cached old photo.
+      const publicUrl = `${data.publicUrl}?v=${Date.now()}`;
       await SB.from("storage_locations").update({ map_photo_url: publicUrl }).eq("id", loc.id);
       onUpdate({ ...loc, map_photo_url: publicUrl });
     }
@@ -337,7 +340,7 @@ function StorageRack({ loc, items, onUpdate }) {
 }
 
 // ── Main LocationsPanel ─────────────────────────────────────────────────────
-export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre" }) {
+export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertical="theatre", canPublish=true, startAdd=false, onAddStarted }) {
   const [locations,    setLocations]    = useState([]);
   const [loading,      setLoading]      = useState(true);
   const [modal,        setModal]        = useState(null);
@@ -364,6 +367,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
   }, [userId, vertical]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (startAdd) { setActive(null); setModal("add"); onAddStarted?.(); } }, [startAdd]);
 
   const saveLocation = async (f) => {
     setSaving(true);
@@ -371,21 +375,22 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
     if (active) {
       const { data, error } = await SB.from("storage_locations").update(payload).eq("id", active.id).select().single();
       if (error) { flash("❌ " + EM.fundingSave.body); }
-      else { setLocations(p => p.map(x => x.id === data.id ? data : x)); flash("✓ Location updated"); setModal(null); setActive(null); }
+      else { setLocations(p => p.map(x => x.id === data.id ? data : x)); flash(IS_BINTROVE?"✓ Saved":"✓ Location updated"); setModal(null); setActive(null); }
     } else {
       const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical: vertical || "theatre", ...payload, map_pins: [], rack_slots: {} }).select().single();
       if (error) {
-        if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash("You've reached your plan's bin limit — upgrade in Account to add more.");
+        if (IS_BINTROVE && /BINTROVE_CAP/.test(error.message || "")) flash(canPublish ? "You've reached your plan's bin limit — upgrade in Account to add more." : "This home has reached its plan's bin limit. Its owner can upgrade to add more.");
         else flash("❌ " + EM.fundingSave.body);
       }
-      else { setLocations(p => [...p, data]); setActiveRoom(data.id); flash("✓ Location added"); setModal(null); }
+      else { setLocations(p => [...p, data]); binsChanged(); setActiveRoom(data.id); flash(IS_BINTROVE?"✓ "+data.name+" added":"✓ Location added"); setModal(null); }
     }
     setSaving(false);
   };
 
   const deleteLocation = async (id) => {
-    if (!window.confirm("Delete this location? Items assigned here will lose their location link, but won't be deleted.")) return;
+    if (!window.confirm(IS_BINTROVE?"Delete this bin? The things in it stay in your list, but won't be in a bin.":"Delete this location? Items assigned here will lose their location link, but won't be deleted.")) return;
     await SB.from("storage_locations").delete().eq("id", id);
+    binsChanged();
     const remaining = locations.filter(x => x.id !== id);
     setLocations(remaining);
     if (activeRoom === id) setActiveRoom(remaining[0]?.id || null);
@@ -417,7 +422,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
       h2{margin-bottom:2px;font-size:20px}.code{font-size:28px;font-weight:900;font-family:monospace;color:#c4761a;margin:4px 0}
       p{color:#666;font-size:13px;margin:3px 0}</style></head>
       <body>
-      <p style="font-size:11px;color:#bbb;margin-bottom:4px">📦 Storage Location</p>
+      <p style="font-size:11px;color:#bbb;margin-bottom:4px">📦 ${IS_BINTROVE?"Storage bin":"Storage Location"}</p>
       <h2>${loc.name}</h2>
       ${loc.code ? `<div class="code">${loc.code}</div>` : ""}
       ${loc.description ? `<p style="color:#888;font-style:italic">${loc.description}</p>` : ""}
@@ -463,13 +468,13 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
       {msg && <div style={{ position:"fixed",top:16,right:16,zIndex:9999,background:"var(--cream)",border:"1px solid var(--border)",borderRadius:8,padding:"10px 16px",fontSize:13,fontWeight:600,color:msg.startsWith("❌")?"var(--red)":"var(--green)",boxShadow:"0 4px 20px rgba(0,0,0,.4)" }}>{msg}</div>}
 
       {loading ? (
-        <div style={{ textAlign:"center",padding:48,color:"var(--muted)" }}>Loading locations…</div>
+        <div style={{ textAlign:"center",padding:48,color:"var(--muted)" }}>{IS_BINTROVE?"Loading bins…":"Loading locations…"}</div>
       ) : locations.length === 0 ? (
         <div className="empty">
           <div className="empty-ico">📦</div>
           <h3>{IS_BINTROVE?"No bins yet":"No locations yet"}</h3>
           <p>{IS_BINTROVE?'Add your first bin or storage spot — a closet with a photo map, a shelf, or a simple named bin (e.g. "Garage Shelf A").':"Add your first storage location — a room with a photo map, a costume rack, or a simple named location."}</p>
-          <button className="btn btn-g" onClick={() => { setActive(null); setModal("add"); }}>+ Add First Location</button>
+          <button className="btn btn-g" onClick={() => { setActive(null); setModal("add"); }}>{IS_BINTROVE?"+ Add your first bin":"+ Add First Location"}</button>
         </div>
       ) : (
         <div>
@@ -483,7 +488,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
             ))}
             <button onClick={() => { setActive(null); setModal("add"); }}
               style={{ padding:"5px 10px",fontSize:13,borderRadius:8,border:"1px dashed var(--border)",background:"transparent",color:"var(--muted)",cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap" }}>
-              + Add Location
+              {IS_BINTROVE?"+ Add a bin":"+ Add Location"}
             </button>
           </div>
 
@@ -496,7 +501,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
                   <span style={{ fontWeight:700,fontSize:15 }}>{currentLoc.name}</span>
                   {currentLoc.code && <span style={{ fontFamily:"monospace",fontWeight:800,fontSize:13,color:"var(--amber)",background:"rgba(196,118,26,.12)",padding:"2px 8px",borderRadius:4 }}>{currentLoc.code}</span>}
                   <span style={{ fontSize:11,color:"var(--muted)",background:"var(--white)",border:"1px solid var(--border)",padding:"2px 7px",borderRadius:10 }}>
-                    {currentLoc.location_type==="room"?"Room map":currentLoc.location_type==="rack"?"Storage rack":"Named location"}
+                    {currentLoc.location_type==="room"?"Room map":currentLoc.location_type==="rack"?"Storage rack":IS_BINTROVE?"Bin":"Named location"}
                   </span>
                 </div>
                 <div style={{ display:"flex",gap:6 }}>
@@ -505,7 +510,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
                     onClick={() => (typeof window!=="undefined" && window.__t4u_nav_labels)
                       ? window.__t4u_nav_labels({ mode:"locations", selectId: currentLoc.id })
                       : printLocationQR(currentLoc)}>🖨 Print QR Label</button>
-                  {IS_BINTROVE && <button className="btn btn-o bsm" style={{ fontSize:11 }} disabled={sharing}
+                  {IS_BINTROVE && canPublish && <button className="btn btn-o bsm" style={{ fontSize:11 }} disabled={sharing}
                     title="Copy a read-only link to this bin's contents — anyone with the link can see what's inside (no account needed)"
                     onClick={() => shareLocation(currentLoc)}>{sharing ? "…" : "🔗 Share"}</button>}
                   <button className="btn btn-o bsm" onClick={() => { setActive(currentLoc); setModal("edit"); }}>Edit</button>
@@ -523,7 +528,7 @@ export function LocationsPanel({ userId, items, onEditItem, onDeleteItem, vertic
               )}
               {currentLoc.location_type === "named" && (
                 <div style={{ fontSize:13,color:"var(--muted)",padding:"16px 0",textAlign:"center" }}>
-                  Named location — items are assigned here through the item edit form.<br/>
+                  {IS_BINTROVE?"To put something in this bin, edit it and pick the bin.":"Named location — items are assigned here through the item edit form."}<br/>
                   <button className="btn btn-o" style={{ marginTop:10,fontSize:12 }} onClick={() => browseLocation(currentLoc)}>Browse {locItems.length} item{locItems.length!==1?"s":""} in this location</button>
                 </div>
               )}
@@ -584,16 +589,16 @@ function LocationFormModal({ initial, saving, onSave, onCancel, inp, lbl }) {
   const [f, setF] = useState(initial || blank);
   const upd = (k,v) => setF(p => ({ ...p, [k]:v }));
   const types = [
-    { id:"named", icon:"📦", label:"Named location", desc:"Simple text location — closet, shelf, container" },
+    { id:"named", icon:"📦", label:IS_BINTROVE?"Bin":"Named location", desc:IS_BINTROVE?"A bin, box, drawer or shelf":"Simple text location — closet, shelf, container" },
     { id:"room",  icon:"🗺️", label:"Room map",       desc:"Upload a photo and drop pins on it" },
     { id:"rack",  icon:"🏗️", label:"Storage rack",   desc:"Build a virtual rack with rows and slots" },
   ];
   return (
-    <Modal title={(initial ? "Edit" : "Add") + " Storage Location"} onClose={onCancel}>
+    <Modal title={(initial ? "Edit" : "Add") + (IS_BINTROVE ? (initial ? " bin" : " a bin") : " Storage Location")} onClose={onCancel}>
       <div style={{ display:"flex",flexDirection:"column",gap:14 }}>
         {!initial && (
           <div>
-            <label style={lbl}>Location type</label>
+            <label style={lbl}>{IS_BINTROVE?"What is it?":"Location type"}</label>
             <div style={{ display:"flex",flexDirection:"column",gap:6 }}>
               {types.map(t => (
                 <div key={t.id} onClick={() => upd("location_type", t.id)}
@@ -609,12 +614,12 @@ function LocationFormModal({ initial, saving, onSave, onCancel, inp, lbl }) {
           </div>
         )}
         <div>
-          <label style={lbl}>Location name *</label>
+          <label style={lbl}>{IS_BINTROVE?"Name *":"Location name *"}</label>
           <input style={inp} value={f.name} onChange={e=>upd("name",e.target.value)} placeholder={IS_BINTROVE?(f.location_type==="room"?"e.g. Garage, Attic, Hall Closet":f.location_type==="rack"?"e.g. Garage Shelf A":"e.g. Holiday Bin 1, Basement Shelf 3"):(f.location_type==="room"?"e.g. Costume Storage Room":f.location_type==="rack"?"e.g. Costume Rack A":"e.g. Storage Container 1, Prop Room Shelf 3")} autoFocus />
         </div>
         <div>
           <label style={lbl}>Short code <span style={{ fontWeight:400,textTransform:"none",letterSpacing:0,fontSize:10 }}>(optional — for labels)</span></label>
-          <input style={{ ...inp,fontFamily:"monospace",letterSpacing:2,textTransform:"uppercase" }} value={f.code||""} onChange={e=>upd("code",e.target.value.toUpperCase())} placeholder="e.g. SC1, CCA" maxLength={8} />
+          <input style={{ ...inp,fontFamily:"monospace",letterSpacing:2,textTransform:"uppercase" }} value={f.code||""} onChange={e=>upd("code",e.target.value.toUpperCase())} placeholder={IS_BINTROVE?"e.g. G1, ATTIC":"e.g. SC1, CCA"} maxLength={8} />
         </div>
         <div>
           <label style={lbl}>Description <span style={{ fontWeight:400,textTransform:"none",letterSpacing:0,fontSize:10 }}>(optional)</span></label>
@@ -623,7 +628,7 @@ function LocationFormModal({ initial, saving, onSave, onCancel, inp, lbl }) {
         <div style={{ display:"flex",gap:8,justifyContent:"flex-end",paddingTop:12,borderTop:"1px solid var(--border)" }}>
           <button className="btn btn-o" onClick={onCancel}>Cancel</button>
           <button className="btn btn-g" disabled={!f.name.trim()||saving} style={{ opacity:!f.name.trim()||saving?0.45:1 }} onClick={() => { if(f.name.trim()) onSave(f); }}>
-            {saving ? "Saving…" : initial ? "Save Changes" : "Add Location"}
+            {saving ? "Saving…" : initial ? "Save Changes" : IS_BINTROVE ? "Add bin" : "Add Location"}
           </button>
         </div>
       </div>

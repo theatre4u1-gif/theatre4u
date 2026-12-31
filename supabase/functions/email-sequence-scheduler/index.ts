@@ -1,4 +1,7 @@
-// email-sequence-scheduler v4
+// email-sequence-scheduler v5
+// v5 (2026-12-27): at most one follow-up per program per run. Students are skipped by
+//   send-sequence-email, so without this every overdue number would be retried daily, and a
+//   program that stops being skipped would get all its overdue emails at once.
 // v4 (2026-10-13): added monthly "something new" re-engagement pass (calls send-sequence-email
 //   with {monthly:true} for orgs >30d old, ~28d since last monthly; capped MONTHLY_CAP/run).
 // Fixed: email 0 tracking uses simple WHERE clause
@@ -59,10 +62,11 @@ Deno.serve(async(req:Request)=>{
           if(days<threshold||sentSet.has(`${org.id}:${num}`))continue;
           try{
             const d=await post({org_id:org.id,email_num:num});
-            results.push({target:org.name||org.email,email_num:num,status:d.ok?'sent':d.skipped||d.error||'err'});
+            results.push({target:org.name||org.email,email_num:num,status:d.skipped||(d.ok?'sent':d.error||'err')});
           }catch(e){
             results.push({target:org.name||org.email,email_num:num,status:'err:'+String(e)});
           }
+          break;
         }
       }
     }
@@ -95,7 +99,7 @@ Deno.serve(async(req:Request)=>{
       }
     }
 
-    console.log(`Scheduler v4: ${results.length} emails processed`);
+    console.log(`Scheduler v5: ${results.length} emails processed`);
     return new Response(JSON.stringify({ok:true,processed:results.length,results}),{headers:{...CORS,'Content-Type':'application/json'}});
   }catch(e){
     console.error(String(e));

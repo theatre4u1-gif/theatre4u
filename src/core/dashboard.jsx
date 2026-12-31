@@ -29,7 +29,7 @@ function CommunitySpotlight({onViewAll}){
       if(!data||data.length===0)return;
       setPosts(data);
       const ids=[...new Set(data.map(p=>p.org_id))];
-      const{data:od}=await SB.from("orgs").select("id,name").in("id",ids);
+      const{data:od}=await SB.from("org_directory").select("id,name").in("id",ids);
       const map={};(od||[]).forEach(o=>{map[o.id]=o.name;});
       setOrgs(map);
     })();
@@ -181,7 +181,7 @@ export function Dashboard({items,org,plan="free",pointBalance=0,goInventory,goMa
   useEffect(()=>{
     (async()=>{
       const{data}=await SB.from("items")
-        .select("*, orgs(name,location)")
+        .select("*, orgs:org_directory(name,location)")
         .neq("mkt","Not Listed")
         .eq("avail","In Stock")
         .order("added",{ascending:false})

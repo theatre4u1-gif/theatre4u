@@ -9,6 +9,12 @@
       (function(){var h=location.hash||"";if(h.indexOf("type=recovery")>-1&&location.pathname.indexOf("reset-password")===-1){location.replace("/reset-password.html"+h);}})();
     </script>
 
+    <!-- Household invite links (/#/join/<secret>): keep the secret on this device and take it out of the address
+         before any analytics loads. src/core/home-sharing.js reads it back. -->
+    <script>
+      (function(){var m=/^#\/join\/([0-9a-f]{64})$/i.exec(location.hash||"");if(!m)return;try{localStorage.setItem("bt_home_invite",JSON.stringify({token:m[1],at:Date.now()}));}catch(e){return;}history.replaceState(null,"",location.pathname+location.search);})();
+    </script>
+
     <!-- Google Drive photo import helper (defines window.t4uPickFromDrive; SDKs load lazily on first use) -->
     <script src="/drive-import.js" defer></script>
 
@@ -83,7 +89,7 @@
           "name": "Is BinTrove free?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. BinTrove is free to start with up to 30 items and 3 bins. Paid plans are just $2 to $7.42 a month (billed annually, $24 to $89 per year) for more bins and items, plus reports and CSV export."
+            "text": "Yes. BinTrove is free to start with up to 30 items and 3 bins. Paid plans start at $3 a month, or $24 a year, and you can cancel anytime. They add more bins and items."
           }
         },
         {

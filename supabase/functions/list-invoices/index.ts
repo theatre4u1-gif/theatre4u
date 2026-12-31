@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
         amount_cents: (inv.total ?? inv.amount_paid ?? 0),
         currency: inv.currency ?? "usd",
         status: inv.status ?? null,                       // paid / open / uncollectible
-        paid: !!inv.paid,
+        paid: !!inv.paid || inv.status === "paid", // newer Stripe versions send only the status
         created: (inv.status_transitions?.paid_at ?? inv.created ?? null),
         period_start: inv.period_start ?? null,
         period_end: inv.period_end ?? null,

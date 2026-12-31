@@ -34,6 +34,19 @@ export function pickDefaultBin(bins, presetId, rememberedId) {
   return "";
 }
 
+// Someone who chose "Skip for now" isn't asked for a bin again on this device.
+const skipKey = (orgId) => "bt_bin_skip_" + (orgId || "");
+export function skipBinAsk(orgId, store) {
+  const s = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!s || !orgId) return;
+  try { s.setItem(skipKey(orgId), "1"); } catch (e) { /* private mode etc. */ }
+}
+export function binAskSkipped(orgId, store) {
+  const s = store || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!s || !orgId) return false;
+  try { return s.getItem(skipKey(orgId)) === "1"; } catch (e) { return false; }
+}
+
 // Apply a bin choice to an item row: sets location_id and mirrors the bin name into location.
 // Choosing "no bin" clears location_id and, if the text still named the old bin, the text too.
 export function withBin(row, bin, prevBin) {
@@ -67,3 +80,11 @@ export function capMessage(errMsg) {
     ? "You've used all the bins on your plan. Upgrade in Account to add more bins."
     : "You've reached your plan's item limit. Upgrade in Account to add more items.";
 }
+
+// Said after a bin is made or deleted, so the BinTrove menu can count again. Nothing listens on the school sites.
+export const BINS_CHANGED = "bt-bins-changed";
+export const binsChanged = () => { try { window.dispatchEvent(new Event(BINS_CHANGED)); } catch (e) { /* no window */ } };
+
+// "3 bins · 14 items" under My Bins in the BinTrove menu. bins is null until it has been counted.
+const count = (n, word) => n.toLocaleString("en-US") + " " + word + (n === 1 ? "" : "s");
+export const menuCounts = (bins, items) => (!bins && !items ? "" : [bins == null ? "" : count(bins, "bin"), count(items, "item")].filter(Boolean).join(" · "));
