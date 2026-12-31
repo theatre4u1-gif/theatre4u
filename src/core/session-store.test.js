@@ -47,6 +47,24 @@ describe.each([["website", webStore], ["phone app", phoneStore]])("%s", (_, make
     s.setItem(KEY, "token"); d.m.clear(); s.forget();
     expect(s.getItem(KEY)).toBe(null);
   });
+  it("a renewal after the storage was emptied stays in memory, so a new tab is signed out", () => {
+    const d = disk(), s = makeStore(() => d);
+    s.setItem(KEY, "a"); d.m.clear(); s.setItem(KEY, "renewed");
+    expect(s.getItem(KEY)).toBe("renewed");
+    expect(d.m.size).toBe(0);
+    expect(makeStore(() => d).getItem(KEY)).toBe(null);
+  });
+  it("a sign-out in another tab ends it even if the storage was emptied and the message was missed", () => {
+    const d = disk(), here = makeStore(() => d), other = makeStore(() => d);
+    here.setItem(KEY, "token"); expect(other.getItem(KEY)).toBe("token");
+    d.m.clear(); other.removeItem(KEY);
+    expect(here.getItem(KEY)).toBe(null);
+  });
+  it("signing in again after signing out on an emptied page is saved as usual", () => {
+    const d = disk(), s = makeStore(() => d);
+    s.setItem(KEY, "a"); d.m.clear(); s.removeItem(KEY); s.setItem(KEY, "b");
+    expect(d.getItem(KEY)).toBe("b");
+  });
   it("a newer sign-in from another tab wins", () => {
     const d = disk(), s = makeStore(() => d);
     s.setItem(KEY, "a"); d.setItem(KEY, "b");

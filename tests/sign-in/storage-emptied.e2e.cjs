@@ -24,7 +24,7 @@ let failed = 0;
 const check = (c, m, extra) => { if (!c) failed++; console.log((c ? "PASS  " : "FAIL  ") + m + (c ? "" : "  → " + JSON.stringify(extra))); };
 
 async function open(browser, brand, url, { refuse = false } = {}) {
-  const B = BRANDS[brand], log = { uploads: [], dialogs: [] };
+  const B = BRANDS[brand], log = { uploads: [], dialogs: [], renewals: 0 };
   const org = { id: ME, name: "Test", owner_id: ME, vertical: B.vertical, verticals_enabled: [B.vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z", ...B.org };
   const item = { id: "ccccccc1-0000-4000-8000-000000000001", name: "Old lamp", org_id: ME, vertical: B.vertical, category: "props", condition: "Good", qty: 1, avail: "In Stock", mkt: "Not Listed", tags: [], images: [], img: null, review_status: "approved", added: "2026-11-01T00:00:00Z" };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
@@ -41,7 +41,8 @@ async function open(browser, brand, url, { refuse = false } = {}) {
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const single = (req.headers().accept || "").includes("vnd.pgrst.object");
     const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { ...cors, "content-range": "0-0/1" }, body: JSON.stringify(body) });
-    if (p.startsWith("/auth/")) return json(p === "/auth/v1/token" ? session : user);
+    if (p === "/auth/v1/token") log.renewals++;
+    if (p.startsWith("/auth/")) return json(p === "/auth/v1/token" ? { ...session, expires_in: 2 * 86400, expires_at: exp + 86400 } : user);
     if (p.startsWith("/storage/") && req.method() === "POST") {
       const ok = req.headers().authorization === "Bearer " + jwt; log.uploads.push(ok ? "signed in" : "signed out");
       return ok && !refuse ? json({ Key: "x", path: "x" }) : json({ statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy" }, 400);
@@ -114,6 +115,28 @@ const photoBox = (t) => t.page.locator('input[type="file"]').last();
       await t.page.waitForTimeout(1200);
       const text = await t.page.locator("body").innerText();
       check(/sign in|log in|start free/i.test(text) && !(await t.page.getByRole("button", { name: /Add (an )?Item/i }).count()), `theatre4u ${surface}: signing out in another tab signs this one out, even after storage was emptied`, text.slice(0, 200));
+      return t;
+    });
+    step(`theatre4u ${surface}: renewal`, async () => {
+      const t = await open(browser, "theatre4u", url);
+      const before = t.log.renewals; await empty(t.page);
+      // Move this page's clock to a minute before the sign-in ends; coming back to the page renews it.
+      await t.page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 86340000; document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
+      await t.page.waitForTimeout(2000);
+      const kept = await t.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith("-auth-token")));
+      const tab = await t.ctx.newPage(); await tab.goto(`https://${t.B.host}${url}`); await tab.waitForTimeout(2000);
+      const text = await tab.locator("body").innerText();
+      check(before === 0 && t.log.renewals > 0 && !kept.length && /sign in|log in|start free/i.test(text), `theatre4u ${surface}: a renewal after storage was emptied isn't saved, so a new tab is signed out`, { before, renewals: t.log.renewals, kept, text: text.slice(0, 150) });
+      return t;
+    });
+    step(`theatre4u ${surface}: hears of a renewal`, async () => {
+      const t = await open(browser, "theatre4u", url);
+      await empty(t.page);
+      const tab = await t.ctx.newPage(); await tab.goto(`https://${t.B.host}${url}`); await tab.waitForTimeout(2000);
+      await t.page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 86340000; document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
+      await tab.waitForTimeout(2000);
+      const text = await tab.locator("body").innerText();
+      check(t.log.renewals > 0 && /sign in|log in|start free/i.test(text), `theatre4u ${surface}: a signed-out tab doesn't act signed in when another tab renews from memory`, { renewals: t.log.renewals, text: text.slice(0, 150) });
       return t;
     });
     step(`theatre4u ${surface}: reload`, async () => {

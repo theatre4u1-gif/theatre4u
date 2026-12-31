@@ -1,6 +1,6 @@
 // APP ROOT — the main authenticated app shell/router. Extracted from App.jsx.
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { SB, activateDemoStore, callEdgeFn } from "./supabase.js";
+import { SB, activateDemoStore, callEdgeFn, signInIsHere } from "./supabase.js";
 import { loadAll } from "./load-all.js";
 import { getVertical, getCats, getCatGfx, VERTICALS_LIST, getExchangeName, getTerm } from "../lib/verticals.js";
 import { US_STATES, STATE_NAMES, zipToCoords, milesBetween, geocodeLocation } from "../lib/geo.js";
@@ -232,6 +232,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         setLoaded(false); setNeedsProfile(false);
         return;
       }
+      if(!signInIsHere()) return; // another tab's sign-in, not ours (see supabase.js)
       // Supabase re-fires SIGNED_IN / TOKEN_REFRESHED every time the browser tab
       // regains focus. If it's the SAME signed-in user, do nothing — reloading here
       // would reset the current page and wipe any in-progress form the user is on.

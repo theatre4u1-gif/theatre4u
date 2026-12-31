@@ -294,11 +294,13 @@ function makeSessionStore(getStore) {
       return copy.get(k);
     },
     setItem(k, v) {
+      const emptied = copy.has(k) && read(k) === null && read(SESSION_MARK) === null;
       copy.set(k, v);
+      if (emptied) return; // the storage was emptied under this page: a renewal stays in memory
       try { getStore().setItem(k, v); mark(); }
       catch (e) { drop(k); drop(SESSION_MARK); } // couldn't be saved: leave no old sign-in behind, use the copy
     },
-    removeItem(k) { copy.delete(k); drop(k); },
+    removeItem(k) { copy.delete(k); drop(k); if (/-auth-token$/.test(k)) mark(); }, // tell tabs that hold a copy
     forget() { copy.clear(); }, // signed out in another tab
   };
 }
@@ -306,6 +308,8 @@ function makeSessionStore(getStore) {
 const sessionStore = makeSessionStore(() => window.localStorage);
 const SB = createClient(_BACKEND.url, _BACKEND.anon, { auth: { storage: sessionStore } });
 SB.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT") sessionStore.forget(); });
+// Another tab's renewal can live only in that tab's memory (same as src/core/supabase.js).
+const signInIsHere = () => sessionStore.getItem(`sb-${new URL(SB_URL).hostname.split(".")[0]}-auth-token`) !== null;
 
 // ── Domain-aware branding (ArtsTracker vs Theatre4u) ──────────────────────────
 const IS_BINTROVE   = location.hostname.includes("bintrove");
@@ -373,7 +377,7 @@ function logScanFailure(orgId, reason, mode){
 
 // Same words as photoNotSaved / photoSignedOut in src/core/messages.js.
 const PHOTO_NOT_SAVED  = "That photo didn't save. Check your connection and try again. If it still won't save, try a different photo.";
-const PHOTO_SIGNED_OUT = "Your browser signed you out, so the photo couldn't be saved. Reload the page, sign in, and add it again.";
+const PHOTO_SIGNED_OUT = "Your browser signed you out, so the photo couldn't be saved. Note down anything you typed, then reload the page, sign in, and add it again.";
 let photoProblem = PHOTO_NOT_SAVED; // why the last upload failed
 
 async function uploadPhoto(file, userId) {
@@ -2990,6 +2994,7 @@ function App() {
       setUser(session?.user||null); setAuthChk(true);
     });
     const{data:{subscription}}=SB.auth.onAuthStateChange((_,session)=>{
+      if(session && !signInIsHere()) return; // another tab's sign-in, not ours
       setUser(session?.user||null);
       if(!session){setItems([]);setOrg(null);setLoading(true);}
     });
