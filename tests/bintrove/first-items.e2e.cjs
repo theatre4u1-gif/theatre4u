@@ -442,7 +442,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
   });
   for (const [name, opts, reason] of [["never answers", { scan: () => null }, "error:no_answer"], ["never gets the photo", { uploadFails: true }, "error:photo_not_uploaded"]])
     run("BinTrove · the scanner " + name, opts, async (t, ok) => {
-      await t.inventory(); await t.openScan(); await choose(t).setInputFiles(PHOTO); await t.page.getByText(/didn't work|couldn't be used/).first().waitFor(); await t.page.waitForTimeout(400);
+      await t.inventory(); await t.openScan(); await choose(t).setInputFiles(PHOTO); await t.page.getByText(/didn't work|didn't save/).first().waitFor(); await t.page.waitForTimeout(400);
       ok(t.log.scans.length === 1 && t.log.scans[0].status === reason && t.log.scans[0].org_id === ME, "recorded as " + reason, t.log.scans);
     });
   for (const brand of ["bintrove", "theatre4u", "artstracker"])

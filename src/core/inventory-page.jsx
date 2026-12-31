@@ -15,7 +15,7 @@ import { IS_NATIVE_APP, printHtml, shareLabelsAsImage } from "./native.js";
 import { BG, usp } from "../lib/backgrounds.js";
 import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../lib/verticals.js";
 import { CSVImport } from "./marketplace.jsx";
-import { ItemForm, ItemDetail, uploadPhoto, logScanFailure } from "./items.jsx";
+import { ItemForm, ItemDetail, uploadPhoto, photoProblemText, logScanFailure } from "./items.jsx";
 import { recallBin, pickDefaultBin, rememberBin, capMessage, binsChanged } from "./bin-link.js";
 import { notYoursMessage } from "./bintrove-scan.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
@@ -1283,7 +1283,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     try {
       const url = await uploadPhoto(file, userId);
       if (gone()) return;
-      if (!url) { clearTimers(); logScanFailure(userId, "photo_not_uploaded", "batch"); setErr("That photo couldn't be used — try another."); setStep("photo"); return; }
+      if (!url) { clearTimers(); logScanFailure(userId, "photo_not_uploaded", "batch"); setErr(photoProblemText(false)); setStep("photo"); return; }
       setImg(url);
       const { data: { session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`, {
