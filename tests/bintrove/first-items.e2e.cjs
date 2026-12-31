@@ -359,7 +359,7 @@ async function open(browser, { brand = "bintrove", url = "/", size = PHONE, item
   run("BinTrove · adding by hand when the save fails", { saveFails: true }, async (t, ok) => {
     await t.inventory(); await t.page.getByRole("button", { name: "One at a time" }).first().click();
     await handAdd(t, "Holiday lights", /^\W*Add Item\W*$/); await t.page.getByTestId("bt-ask-bin-skip").click(); await t.page.waitForTimeout(800);
-    ok(t.log.dialogs.some((d) => /Could not save/.test(d)), "says it wasn't saved", t.log.dialogs);
+    ok(t.log.dialogs.some((d) => /didn.t save/.test(d)), "says it wasn't saved", t.log.dialogs);
     ok(await t.page.getByPlaceholder("e.g. Holiday lights").inputValue() === "Holiday lights", "keeps what was typed");
     ok(await t.page.getByTestId("bt-saved-msg").count() === 0, "never says it was saved");
   });

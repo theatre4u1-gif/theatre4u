@@ -378,6 +378,17 @@ function logScanFailure(orgId, reason, mode){
 // Same words as photoNotSaved / photoSignedOut in src/core/messages.js.
 const PHOTO_NOT_SAVED  = "That photo didn't save. Check your connection and try again. If it still won't save, try a different photo.";
 const PHOTO_SIGNED_OUT = "Your browser signed you out, so the photo couldn't be saved. Note down anything you typed, then reload the page, sign in, and add it again.";
+// What to tell someone whose item didn't save. The sheet stays open, so they can try again.
+async function itemProblem(error) {
+  console.error("Item not saved:", error);
+  const cap = IS_BINTROVE && capMessage(error && error.message);
+  if (cap) return cap;
+  let signedOut = false;
+  try { const { data } = await SB.auth.getSession(); signedOut = !(data && data.session); } catch(e) {}
+  return signedOut
+    ? "Your browser signed you out, so that couldn't be saved. Note down what you typed, then reload the page, sign in, and add it again."
+    : "That didn't save. Check your connection and try again. Don't reload the page first, or you'll lose what you typed.";
+}
 let photoProblem = PHOTO_NOT_SAVED; // why the last upload failed
 
 async function uploadPhoto(file, userId) {
@@ -988,8 +999,9 @@ function EditSheet({item, onClose, onSaved, userId, plan, isFree=false}) {
   const save = async () => {
     setSaving(true);
     const {data,error} = await SB.from("items").update(f).eq("id",f.id).select().single();
-    if(!error && data) onSaved(data);
     setSaving(false);
+    if(error || !data){ alert(await itemProblem(error)); return; } // keep the sheet and what was typed
+    onSaved(data);
   };
 
   return h("div",{className:"sheet-overlay",onClick:e=>e.target===e.currentTarget&&onClose()},
@@ -1564,7 +1576,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
       if(!made.bin){ setAddingBatch(false); if(made.msg) alert(made.msg); return; }
       bin = made.bin; chooseBin(bin);
     }
-    let last=null, failed=false; const savedRows=new Set(), savedData=[];
+    let failed=false; const savedRows=new Set(), savedData=[];
     for(const r of batchItems){
       if(!r.keep || !r.name.trim()) continue;
       let row = { org_id:userId, name:r.name.trim(), category:validCategory(r.category, CATS), condition:r.condition,
@@ -1574,13 +1586,12 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
       if(ctx && ctx.activeVertical && !IS_BINTROVE) row.vertical = ctx.activeVertical;
       if(IS_BINTROVE){ row = withBin(row, bin); row.vertical = "home"; }
       const {data, error} = await SB.from("items").insert(row).select().single();
-      if(data){ last=data; savedRows.add(r.key); savedData.push(data); }
-      if(error && IS_BINTROVE){ failed=true; alert(capMessage(error.message) || "Some things weren't saved. They're still on the list, so you can try again."); break; }
+      if(data){ savedRows.add(r.key); savedData.push(data); }
+      if(error){ failed=true; alert(await itemProblem(error)+"\n\nThe things that aren't saved yet are still on the list."); break; }
     }
     if(IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
     setAddingBatch(false);
-    if(IS_BINTROVE) savedData.forEach(d=>onAdded(d, "✓ Saved "+savedData.length+" item"+(savedData.length!==1?"s":"")+(bin?" in "+bin.name:"")));
-    else if(last) onAdded(last);
+    savedData.forEach(d=>onAdded(d, "✓ Saved "+savedData.length+" item"+(savedData.length!==1?"s":"")+(bin?" in "+bin.name:"")));
     if(failed){ setBatchItems(p=>p.filter(r=>!savedRows.has(r.key))); return; } // saved ones leave the list, so a retry can't add them twice
     onClose();
   };
@@ -1619,7 +1630,7 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
     if(IS_BINTROVE){ row = withBin(row, bin); row.vertical = "home"; rememberBin(userId, bin ? bin.id : ""); }
     const {data,error} = await SB.from("items").insert(row).select().single();
     setSaving(false);
-    if(error && IS_BINTROVE){ alert(capMessage(error.message) || "Couldn't save that item — please try again."); return; }
+    if(error){ alert(await itemProblem(error)); return; } // keep the sheet and what was typed
     if(!error && data) {
       onAdded(data);
       if(next === true && IS_BINTROVE && curBin){

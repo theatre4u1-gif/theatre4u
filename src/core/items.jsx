@@ -137,6 +137,15 @@ async function moderateImage(publicUrl) {
   } catch (e) { return true; }
 }
 
+// What to tell someone whose item didn't save. The form stays open, so they can try again.
+export async function itemProblemText(error) {
+  console.error("Item not saved:", error);
+  let signedOut = false;
+  try { const { data } = await SB.auth.getSession(); signedOut = !data?.session; } catch (e) { /* can't tell */ }
+  const m = signedOut ? EM.itemSignedOut : EM.itemNotSaved;
+  return m.title + "\n\n" + m.body + (!signedOut && error?.message ? "\n\nDetails: " + error.message : "");
+}
+
 // Why the last upload failed, so the person is told the real reason.
 let photoProblem = EM.photoNotSaved;
 export const photoProblemText = (withTitle = true) => (withTitle ? photoProblem.title + "\n\n" : "") + photoProblem.body;
