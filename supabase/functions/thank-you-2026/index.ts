@@ -17,6 +17,10 @@ type Org = Record<string, unknown> & { id: string };
 type Person = { org: string; email: string; hi: string; unsub: string };
 
 const clean = (v: unknown) => String(v ?? "").trim().toLowerCase();
+const domainOf = (v: unknown) => clean(v).split("@").pop() || "";
+// Same rule as isStudentAccount in send-sequence-email: students don't get mail meant for program owners.
+const STUDENT_DOMAIN = /^g\.coppellisd\.com$|^(.+\.)?(students?|stu)\..+\..+$/;
+const STAFF_DOMAINS = ["hbuhsd.edu", "coppellisd.com"];
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 // "Hi Dana," only when the first word is plainly a name; otherwise "Hi,".
@@ -39,6 +43,7 @@ export function pick(orgs: Org[], done: Set<string>): Person[] {
     if (clean(o.signup_domain).includes("artstracker") || !o.unsubscribe_token) continue;
     if (!/^[^@\s,;<>"]+@[^@\s,;<>"]+\.[a-z]{2,}$/.test(email) || /\.orh$/.test(email)) continue;
     if (/hbuhsd\.edu$|@g\.coppellisd\.com$|theatre4u1|^rzickjr|@theatre4u\.or|@artstracker\.or/.test(email)) continue;
+    if (o.student || STUDENT_DOMAIN.test(domainOf(email))) continue;
     if (optedOut.has(email) || had.has(email)) continue;
     const seen = people.get(email);
     if (seen && (seen.hi !== "Hi," || greeting(o.director_name) === "Hi,")) continue;
@@ -87,16 +92,36 @@ ${WORDS.map((w) => `<p style="margin:0 0 16px">${esc(w)}</p>`).join("\n")}
   };
 }
 
+// Marks the accounts whose only roles are crew or house in someone else's program, with an empty free program of their own.
+async function markStudents(orgs: Org[]) {
+  const roles = new Map<string, { org_id: string; role: string }[]>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("org_members").select("org_id,user_id,role").order("org_id").order("user_id").range(from, from + 999);
+    if (error) throw new Error("org_members: " + error.message);
+    for (const m of data) roles.set(m.user_id, [...(roles.get(m.user_id) ?? []), m]);
+    if (data.length < 1000) break;
+  }
+  for (const o of orgs) {
+    if (STAFF_DOMAINS.includes(domainOf(o.email)) || (o.plan || "free") !== "free") continue;
+    const theirs = (roles.get(String(o.owner_id || o.id)) ?? []).filter((m) => m.org_id !== o.id);
+    if (!theirs.length || !theirs.every((m) => ["crew", "house"].includes(m.role))) continue;
+    const { count, error } = await sb.from("items").select("id", { count: "exact", head: true }).eq("org_id", o.id);
+    if (error) throw new Error("items: " + error.message);
+    o.student = !count;
+  }
+}
+
 async function everyone(): Promise<Person[]> {
   const orgs: Org[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("orgs")
-      .select("id,email,director_name,vertical,signup_domain,unsubscribe_token,email_opt_out,account_status,deleted_at,kind,org_type,is_internal")
+      .select("id,email,director_name,vertical,signup_domain,unsubscribe_token,email_opt_out,account_status,deleted_at,kind,org_type,is_internal,owner_id,plan")
       .order("created_at").order("id").range(from, from + 999);
     if (error) throw new Error("orgs: " + error.message);
     orgs.push(...(data as Org[]));
     if (data.length < 1000) break;
   }
+  await markStudents(orgs);
   const { data: sent, error } = await sb.from("email_sequence").select("org_id").eq("email_num", EMAIL_NUM).limit(1000);
   if (error) throw new Error("email_sequence: " + error.message);
   return pick(orgs, new Set(sent.map((s) => s.org_id as string)));
