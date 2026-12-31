@@ -275,7 +275,41 @@ const _BACKEND = location.hostname.includes("bintrove")
   : { url: "https://ldmmphwivnnboyhlxipl.supabase.co",
       anon: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxkbW1waHdpdm5uYm95aGx4aXBsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQxODA2MDUsImV4cCI6MjA3OTc1NjYwNX0.U2acfM5Ew7leACj4TWEy7EKwHi92270B1lt78dEjEfA" };
 const SB_URL = _BACKEND.url;
-const SB = createClient(_BACKEND.url, _BACKEND.anon);
+
+// Same block as src/core/session-store.js (see the notes there): an iPhone can empty the site's
+// storage while the page is open, so the sign-in is also kept in memory. A real sign-out still wins.
+// BEGIN_SESSION_STORE
+const SESSION_MARK = "t4u_storage_ok";
+function makeSessionStore(getStore) {
+  const copy = new Map();
+  const read = (k) => { try { return getStore().getItem(k); } catch (e) { return null; } };
+  const drop = (k) => { try { getStore().removeItem(k); } catch (e) { /* storage blocked */ } };
+  const mark = () => { try { getStore().setItem(SESSION_MARK, "1"); } catch (e) { /* storage full or blocked */ } };
+  return {
+    getItem(k) {
+      const v = read(k);
+      if (v !== null) { copy.set(k, v); if (read(SESSION_MARK) === null) mark(); return v; }
+      if (!copy.has(k)) return null;
+      if (read(SESSION_MARK) !== null) { copy.delete(k); return null; }
+      return copy.get(k);
+    },
+    setItem(k, v) {
+      const emptied = copy.has(k) && read(k) === null && read(SESSION_MARK) === null;
+      copy.set(k, v);
+      if (emptied) return; // the storage was emptied under this page: a renewal stays in memory
+      try { getStore().setItem(k, v); mark(); }
+      catch (e) { drop(k); drop(SESSION_MARK); } // couldn't be saved: leave no old sign-in behind, use the copy
+    },
+    removeItem(k) { copy.delete(k); drop(k); if (/-auth-token$/.test(k)) mark(); }, // tell tabs that hold a copy
+    forget() { copy.clear(); }, // signed out in another tab
+  };
+}
+// END_SESSION_STORE
+const sessionStore = makeSessionStore(() => window.localStorage);
+const SB = createClient(_BACKEND.url, _BACKEND.anon, { auth: { storage: sessionStore } });
+SB.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT") sessionStore.forget(); });
+// Another tab's renewal can live only in that tab's memory (same as src/core/supabase.js).
+const signInIsHere = () => sessionStore.getItem(`sb-${new URL(SB_URL).hostname.split(".")[0]}-auth-token`) !== null;
 
 // ── Domain-aware branding (ArtsTracker vs Theatre4u) ──────────────────────────
 const IS_BINTROVE   = location.hostname.includes("bintrove");
@@ -341,13 +375,24 @@ function logScanFailure(orgId, reason, mode){
   try { SB.from("ai_scan_log").insert({org_id:orgId, brand:"bintrove", mode, status:"error:"+reason}).then(()=>{},()=>{}); } catch(e){ /* never blocks the person */ }
 }
 
+// Same words as photoNotSaved / photoSignedOut in src/core/messages.js.
+const PHOTO_NOT_SAVED  = "That photo didn't save. Check your connection and try again. If it still won't save, try a different photo.";
+const PHOTO_SIGNED_OUT = "Your browser signed you out, so the photo couldn't be saved. Note down anything you typed, then reload the page, sign in, and add it again.";
+let photoProblem = PHOTO_NOT_SAVED; // why the last upload failed
+
 async function uploadPhoto(file, userId) {
+  photoProblem = PHOTO_NOT_SAVED;
   const dataUrl = await resizeImg(file, 800, 0.82);
   const res2 = await fetch(dataUrl);
   const blob = await res2.blob();
   const path = userId + "/" + Date.now() + ".jpg";
   const { error } = await SB.storage.from("item-photos").upload(path, blob, { contentType:"image/jpeg", upsert:false });
-  if (error) { console.error(error); return null; }
+  if (error) {
+    console.error(error);
+    const { data: s } = await SB.auth.getSession();
+    if (!s?.session) photoProblem = PHOTO_SIGNED_OUT;
+    return null;
+  }
   const { data } = SB.storage.from("item-photos").getPublicUrl(path);
   return data.publicUrl;
 }
@@ -926,12 +971,15 @@ function EditSheet({item, onClose, onSaved, userId, plan, isFree=false}) {
     const room = maxImg - imgsOf(f).length;
     if(room<=0){ alert(maxImg===1?"The free plan includes 1 photo per item. Upgrade to Pro for up to 5 photos.":"You can add up to "+maxImg+" photos per item."); e.target.value=""; return; }
     setUpl(true);
+    let missed = false;
     for(const file of files.slice(0,room)){
       const url = await uploadPhoto(file, userId);
+      if(!url) missed = true;
       if(url) setF(p=>{ const cur=imgsOf(p); if(cur.length>=maxImg) return p; const next=[...cur,url]; return {...p,images:next,img:next[0]}; });
     }
     setUpl(false);
     e.target.value="";
+    if(missed) alert(photoProblem);
     if(files.length>room) alert("Added "+room+" photo"+(room!==1?"s":"")+" — this item is now at its "+maxImg+"-photo limit.");
   };
   const removeImage = idx => setF(p=>{const cur=imgsOf(p);const next=cur.filter((_,i)=>i!==idx);return {...p,images:next,img:next[0]||null};});
@@ -1478,13 +1526,16 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
     const url = await uploadPhoto(file, userId);
     if(gone()) return;
     if(url) { setF(p=>({...p,images:[url],img:url})); setBatchImg(url); }
-    else if(SCAN_ENABLED && scanMode!=="none") logScanFailure(userId,"photo_not_uploaded",scanMode);
+    else {
+      if(SCAN_ENABLED && scanMode!=="none") logScanFailure(userId,"photo_not_uploaded",scanMode);
+      if(!startFile) alert(photoProblem);
+    }
     setUpl(false);
     let next = "details";
     if(url && SCAN_ENABLED && scanMode!=="none"){ setScanning(true); next = await scanPhoto(url, scanMode, gone) || "details"; if(gone()) return; setScanning(false); }
     if(startFile) endRun();
     if(next==="review") note(userId,"list_shown"); else if(SCAN_ENABLED && scanMode==="batch") note(userId,"scan_failed");
-    if(startFile && next==="details"){ if(!url) setScanErr("That photo couldn't be used. Try another."); next = "photo"; }
+    if(startFile && next==="details"){ if(!url) setScanErr(photoProblem); next = "photo"; }
     setStep(next);
   };
   const started = useRef(false); // a photo already taken on the first screen, or right after making a bin
@@ -1538,12 +1589,15 @@ function AddSheet({onClose, onAdded, userId, plan, ctx, presetBin=null, startFil
     const room = maxImg - imgsOf(f).length;
     if(room<=0){ alert(maxImg===1?"The free plan includes 1 photo per item. Upgrade to Pro for up to 5 photos.":"You can add up to "+maxImg+" photos per item."); e.target.value=""; return; }
     setUpl(true);
+    let missed = false;
     for(const file of files.slice(0,room)){
       const url = await uploadPhoto(file, userId);
+      if(!url) missed = true;
       if(url) setF(p=>{ const cur=imgsOf(p); if(cur.length>=maxImg) return p; const next=[...cur,url]; return {...p,images:next,img:next[0]}; });
     }
     setUpl(false);
     e.target.value="";
+    if(missed) alert(photoProblem);
     if(files.length>room) alert("Added "+room+" photo"+(room!==1?"s":"")+" — this item is now at its "+maxImg+"-photo limit.");
   };
   const removeImage = idx => setF(p=>{const cur=imgsOf(p);const next=cur.filter((_,i)=>i!==idx);return {...p,images:next,img:next[0]||null};});
@@ -2940,6 +2994,7 @@ function App() {
       setUser(session?.user||null); setAuthChk(true);
     });
     const{data:{subscription}}=SB.auth.onAuthStateChange((_,session)=>{
+      if(session && !signInIsHere()) return; // another tab's sign-in, not ours
       setUser(session?.user||null);
       if(!session){setItems([]);setOrg(null);setLoading(true);}
     });

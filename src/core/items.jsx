@@ -137,14 +137,24 @@ async function moderateImage(publicUrl) {
   } catch (e) { return true; }
 }
 
+// Why the last upload failed, so the person is told the real reason.
+let photoProblem = EM.photoNotSaved;
+export const photoProblemText = (withTitle = true) => (withTitle ? photoProblem.title + "\n\n" : "") + photoProblem.body;
+
 export async function uploadPhoto(file, userId) {
+  photoProblem = EM.photoNotSaved;
   try {
     const dataUrl = await resizeImg(file, 800, 0.82);
     const res = await fetch(dataUrl);
     const blob = await res.blob();
     const path = userId + "/" + Date.now() + ".jpg";
     const { error } = await SB.storage.from("item-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false });
-    if (error) { console.error("Upload error:", error); return null; }
+    if (error) {
+      console.error("Upload error:", error);
+      const { data: s } = await SB.auth.getSession();
+      if (!s?.session) photoProblem = EM.photoSignedOut;
+      return null;
+    }
     const { data } = SB.storage.from("item-photos").getPublicUrl(path);
     const url = data.publicUrl;
     if (MODERATION_ON && url) {
@@ -209,7 +219,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setUpl(true);
     const url = userId ? await uploadPhoto(file, userId) : await resizeImg(file);
     if(url) addImage(url);
-    if(!url){console.error("Photo upload failed"); alert(EM.photoTooLarge.title+"\n\n"+EM.photoTooLarge.body);}
+    if(!url){console.error("Photo upload failed"); alert(photoProblemText());}
     setUpl(false);
     if(fr.current)fr.current.value="";
   };
@@ -222,7 +232,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setScanErr(""); setScanInfo(null); setScanning(true);
     try{
       const url = userId ? await uploadPhoto(file, userId) : await resizeImg(file);
-      if(!url){ logScanFailure(userId,"photo_not_uploaded"); setScanErr("That photo couldn't be used — try another."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
+      if(!url){ logScanFailure(userId,"photo_not_uploaded"); setScanErr(photoProblemText(false)); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
       if(imgsOf(f).length<maxImg) addImage(url); // the scanned photo becomes the item photo
       const { data:{ session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`,{
