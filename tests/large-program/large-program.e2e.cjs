@@ -25,7 +25,7 @@ const itemsFor = (v, n) => Array.from({ length: n }, (_, i) => ({ id: "ccccccc1-
   display_id: "TEST-" + String(n - i).padStart(4, "0"), location: "Shelf", location_id: null, category: v === "home" ? "holiday" : "props", condition: "Good", size: "N/A", qty: 1, avail: "In Stock", mkt: "Not Listed",
   rent: 0, sale: 0, tags: [], img: null, org_id: ME, vertical: v, review_status: "approved", added: new Date(Date.UTC(2026, 10, 1) - Math.floor(i / 400) * 86400000).toISOString() }));
 
-async function open(browser, brand, url, { width = 1280, n = N, breakAt = null, plan = null } = {}) {
+async function open(browser, brand, url, { width = 1280, n = N, breakAt = null, plan = null, breakOn = null, slow = {} } = {}) {
   const B = BRANDS[brand], items = itemsFor(B.vertical, n);
   const org = { id: ME, name: "Test", owner_id: ME, vertical: B.vertical, verticals_enabled: [B.vertical], onboarding_done: true, onboarding_step: 4, created_at: "2026-11-01T00:00:00Z", ...B.org, ...(plan ? { plan, district_id: "d1" } : {}) };
   const ctx = await browser.newContext({ viewport: { width, height: 900 } });
@@ -44,7 +44,8 @@ async function open(browser, brand, url, { width = 1280, n = N, breakAt = null, 
       if (p.startsWith("/auth/")) return json(p === "/auth/v1/token" ? session : session.user);
       if (p === "/rest/v1/items" && !single) {
         const from = +(u.searchParams.get("offset") || 0), limit = Math.min(CAP, +(u.searchParams.get("limit") || CAP));
-        if (from === breakAt && limit === CAP) return json({ message: "timeout" }, 500);
+        if (slow.ms) await new Promise((r) => setTimeout(r, slow.ms));
+        if (from === breakAt && limit === CAP && (!breakOn || (u.searchParams.get("select") || "").includes(breakOn))) return json({ message: "timeout" }, 500);
         const page = items.slice(from, from + limit);
         return json(page, 200, `${from}-${from + page.length - 1}/${n}`);
       }
@@ -68,7 +69,8 @@ const nav = (page, name) => page.locator(".sb-item, .nav-i, nav button, aside bu
 (async () => {
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   const browser = await chromium.launch();
-  for (const brand of Object.keys(BRANDS)) {
+  // ONLY=rest skips the per-brand pass.
+  for (const brand of process.env.ONLY === "rest" ? [] : Object.keys(BRANDS)) {
     const step = async (name, fn) => { try { await fn(); } catch (e) { check(false, `${brand}: ${name}`, String(e.message).slice(0, 300)); } };
     const web = await open(browser, brand, "/");
     const text = () => web.page.locator("body").innerText();
@@ -116,7 +118,13 @@ const nav = (page, name) => page.locator(".sb-item, .nav-i, nav button, aside bu
   const bad = await open(browser, "theatre4u", "/", { breakAt: 1000 }); await bad.page.waitForTimeout(2500);
   check(await bad.page.getByTestId("items-short").count() === 1, "second page keeps failing: the page says some items didn't load");
   await shot(bad.page, "notice"); await bad.ctx.close();
-  const dist = await open(browser, "theatre4u", "/", { plan: "district" });
+  // Only the labels page's own load fails (its column list names item size; the main load asks for *).
+  const lab = await open(browser, "theatre4u", "/", { breakAt: 1000, breakOn: "size" }); await lab.page.waitForTimeout(2500);
+  check(!(await lab.page.getByTestId("items-short").count()), "labels load fails: no notice before opening Labels");
+  await nav(lab.page, /Labels/); await lab.page.waitForTimeout(1500);
+  check(await lab.page.getByTestId("items-short").count() === 1, "labels load fails: the page says some items didn't load"); await lab.ctx.close();
+  const slow = {};
+  const dist = await open(browser, "theatre4u", "/", { plan: "district", slow });
   try {
     await dist.page.waitForTimeout(2500); await nav(dist.page, /District/); await dist.page.waitForTimeout(1500);
     const t = await dist.page.locator("body").innerText();
@@ -126,6 +134,12 @@ const nav = (page, name) => page.locator(".sb-item, .nav-i, nav button, aside bu
     await dist.page.getByRole("button", { name: /Show more/ }).click();
     check(await dist.page.locator(".inv-card").count() === 400, "district inventory: Show more adds 200");
     await shot(dist.page, "district");
+    // Open a school, and leave while it is still loading: the user must not be pulled back.
+    await dist.page.getByText(/🏫 Schools \(/).click(); slow.ms = 1200;
+    await dist.page.getByRole("button", { name: /Enter School/ }).first().click(); await dist.page.waitForTimeout(300);
+    await nav(dist.page, /^\W*Reports?/); await dist.page.waitForTimeout(3500);
+    const on = await dist.page.locator(".sb-item.on").allInnerTexts();
+    check(on.join().includes("Reports"), "leaving a school mid-load stays on Reports", on);
   } catch (e) { check(false, "district page", String(e.message).slice(0, 300)); }
   check(!dist.page.errors.length, "district: no page errors", dist.page.errors); await dist.ctx.close();
   await browser.close();

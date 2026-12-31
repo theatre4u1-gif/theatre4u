@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
+import { someRowsMissing } from "./load-all.js";
 import { Ic } from "./icons.jsx";
 import { fbShare } from "./helpers.js";
 import { getCatGfx } from "../lib/verticals.js";
@@ -16,6 +17,14 @@ export const LogoMarkLight = ({size=40}) => (
 );
 
 // Shared UI primitives — extracted from App.jsx
+// Shown once any list fails to load in full, and stays until the page is reloaded.
+export function ItemsShortNotice(){
+  if(!useSyncExternalStore(someRowsMissing.subscribe,someRowsMissing.get)) return null;
+  return <div data-testid="items-short" role="alert" style={{background:"rgba(212,168,67,.14)",border:"1px solid rgba(212,168,67,.45)",borderRadius:10,margin:"16px 24px 0",padding:"12px 18px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+    <div style={{flex:"1 1 240px",fontSize:13.5,lineHeight:1.5}}><strong>Some items didn't load.</strong> Nothing is lost, but totals, lists, reports and labels may be missing items until you reload.</div>
+    <button className="btn btn-g btn-sm" onClick={()=>window.location.reload()}>Reload</button>
+  </div>;
+}
 // Long lists hold every item but draw 200 at a time, so a program with thousands stays quick.
 // `resetKey` is whatever the list is filtered by: a new search starts from the top again.
 export function useShowMore(resetKey, step=200){

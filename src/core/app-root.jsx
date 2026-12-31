@@ -37,7 +37,7 @@ import { JoinHome } from "./bintrove-sharing.jsx";
 import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
 import { POINT_EARN_RATES, POINTS_PER_DOLLAR, POINTS_FREE_MONTH, POINTS_MAX_BALANCE, POINTS_EXPIRE_DAYS, PLATFORM_FEE_PCT, POINTS_MIN_REDEEM, MILESTONE_POINTS } from "./points-config.js";
 import { Ic } from "./icons.jsx";
-import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight } from "./ui.jsx";
+import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight, ItemsShortNotice } from "./ui.jsx";
 import { PIN_COLORS, ROW_LABELS, COL_LABELS } from "./storage-map.js";
 import { QR } from "./qr.js";
 import { ItemForm, ItemDetail } from "./items.jsx";
@@ -134,7 +134,6 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     };
   }, []);
   const [items,setItems]   = useState([]);
-  const [itemsShort,setItemsShort] = useState(false); // some items could not be loaded, so totals would be wrong
   const [org,setOrg]       = useState({name:"",type:"",email:"",phone:"",location:"",bio:""});
   const [plan,setPlanState] = useState("free"); // derived from org.plan
   const [page,setPage]     = useState("dashboard");
@@ -164,8 +163,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [creditBalance, setCreditBalance] = useState(0);
   const [onboardingStep, setOnboardingStep] = useState(null); // null=loading, 0-4
   const [schoolItems,setSchoolItems]     = useState([]);
-  const [schoolItemsShort,setSchoolItemsShort] = useState(false);
   const wantedSchool = useRef(null);
+  // Also tells a school that is still loading that the user has left.
+  const leaveSchool = () => { wantedSchool.current = null; setActiveSchool(null); };
   const [schoolLoading,setSchoolLoading] = useState(false);
   const [custCatVer,setCustCatVer] = useState(0); // bumped when custom categories reload, forces re-render
   const [facDistrict,setFacDistrict]= useState(null); // district this user facilitates (full-edit browse), or null
@@ -475,9 +475,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
           }catch(_){}
         }
       }catch(_){}
-      const{data:itemData,error:itemErr}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
+      const{data:itemData}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
       if(itemData) setItems(itemData);
-      setItemsShort(!!itemErr);
       // Facilitator detection — if this user facilitates a district, load it + its schools (full-edit browse)
       const { data: facRows } = await SB.from("district_members")
         .select("district_id").eq("user_id", user.id).eq("role","facilitator").limit(1);
@@ -718,14 +717,14 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   const nav = p => {
     // Handle special onboarding actions
-    if (p === "inventory-csv") { setPage("inventory"); setMob(false); setActiveSchool(null);
+    if (p === "inventory-csv") { setPage("inventory"); setMob(false); leaveSchool();
       window.history.pushState({ t4uPage: "inventory" }, "", window.location.pathname);
       // Signal inventory to open CSV modal after mount
       setTimeout(()=>window.__t4u_open_csv&&window.__t4u_open_csv(), 400); return; }
-    if (p === "sample") { setPage("dashboard"); setMob(false); setActiveSchool(null);
+    if (p === "sample") { setPage("dashboard"); setMob(false); leaveSchool();
       window.history.pushState({ t4uPage: "dashboard" }, "", window.location.pathname);
       setTimeout(()=>window.__t4u_load_samples&&window.__t4u_load_samples(), 400); return; }
-    setPage(p); setMob(false); setActiveSchool(null);
+    setPage(p); setMob(false); leaveSchool();
     // Push a history entry so browser back button navigates within the app
     window.history.pushState({ t4uPage: p }, "", window.location.pathname);
   };
@@ -760,7 +759,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // address alone so the hashchange handler above can read which label it was.
       if (!p && IS_BINTROVE && /^#\/(item|location|join)\//.test(window.location.hash)) return;
       if (p) {
-        setPage(p); setMob(false); setActiveSchool(null);
+        setPage(p); setMob(false); leaveSchool();
       } else {
         // No state means we've gone back past our first entry — push again to trap
         window.history.pushState({ t4uPage: page }, "", window.location.pathname);
@@ -790,14 +789,13 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   // Switch into a school's context (district admin only)
   const switchSchool = useCallback(async (school) => {
     wantedSchool.current = school?.id || null;
-    setSchoolItemsShort(false);
-    if (!school) { setActiveSchool(null); setSchoolItems([]); return; }
+    setSchoolItems([]); // never show the last school's items or count under this one's name
+    if (!school) { setActiveSchool(null); return; }
     setActiveSchool(school);
     setSchoolLoading(true);
-    const { data, error } = await loadAll(() => SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false }));
+    const { data } = await loadAll(() => SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false }));
     if (wantedSchool.current !== school.id) return; // they have already moved on to another school
     setSchoolItems(data || []);
-    setSchoolItemsShort(!!error);
     setSchoolLoading(false);
     setPage("inventory");
     setMob(false);
@@ -1193,7 +1191,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   <div style={{ padding: "8px 10px", marginBottom: 6, background: "rgba(66,165,245,.12)", border: "1px solid rgba(66,165,245,.25)", borderRadius: 8, fontSize: 12 }}>
                     <div style={{ color: "#42a5f5", fontWeight: 700, marginBottom: 3 }}>📋 Viewing School</div>
                     <div style={{ color: "rgba(255,255,255,.75)", lineHeight: 1.3, marginBottom: 6 }}>{activeSchool.name}</div>
-                    <button onClick={() => { setActiveSchool(null); setPage(plan==="district" ? "district" : "facschools"); }}
+                    <button onClick={() => { leaveSchool(); setPage(plan==="district" ? "district" : "facschools"); }}
                       style={{ fontSize: 11, color: "rgba(255,255,255,.6)", background: "none", border: "1px solid rgba(255,255,255,.2)", borderRadius: 5, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" }}>
                       {plan==="district" ? "← Back to District" : "← Back to Schools"}
                     </button>
@@ -1325,12 +1323,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 <button className="btn btn-g btn-sm" onClick={()=>nav("settings")}>See plans</button>
               </div>
             )}
-            {(activeSchool ? schoolItemsShort : itemsShort)&&(
-              <div data-testid="items-short" role="alert" style={{background:"rgba(212,168,67,.14)",border:"1px solid rgba(212,168,67,.45)",borderRadius:10,margin:"16px 24px 0",padding:"12px 18px",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
-                <div style={{flex:"1 1 240px",fontSize:13.5,lineHeight:1.5}}><strong>Some of your items didn't load.</strong> Nothing is lost, but totals, reports and labels may be missing items until you reload.</div>
-                <button className="btn btn-g btn-sm" onClick={()=>window.location.reload()}>Reload</button>
-              </div>
-            )}
+            <ItemsShortNotice/>
             {/* Post-payment success banner */}
             {paymentSuccessMsg&&(
               <div style={{background:"linear-gradient(135deg,rgba(76,175,80,.15),rgba(76,175,80,.08))",

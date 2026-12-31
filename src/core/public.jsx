@@ -2,6 +2,8 @@
 // LandingPage, PublicOrgPage, PublicItemPage (+ UnassignedLabelAssigner, internal).
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
+import { loadAll } from "./load-all.js";
+import { ItemsShortNotice } from "./ui.jsx";
 import { APP_NAME, LOGO_ICON, LOGO_FULL, IS_ARTSTRACKER, APP_URL, APP_EMAIL } from "./config.js";
 import { useCurrentSale } from "./promo-bar.jsx";
 import { salePrice } from "./promo.js";
@@ -623,10 +625,10 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
       setSession(s);
       if(s){
         // Load items that don't already have a label
-        const {data} = await SB.from("items")
+        const {data} = await loadAll(()=>SB.from("items")
           .select("id,name,category,location,display_id")
           .eq("org_id", s.user.id)
-          .order("name");
+          .order("name"));
         setItems(data||[]);
       }
       setLoading(false);
@@ -688,6 +690,8 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
     <div style={{textAlign:"left",maxWidth:400,margin:"0 auto"}}>
       {err && <div style={{background:"rgba(194,24,91,.15)",border:"1px solid rgba(194,24,91,.3)",
         borderRadius:8,padding:"10px 14px",color:"#e06090",fontSize:13,marginBottom:12}}>{err}</div>}
+
+      <div style={{color:"#fff"}}><ItemsShortNotice/></div>
 
       {/* Mode toggle */}
       <div style={{display:"flex",gap:8,marginBottom:16}}>
