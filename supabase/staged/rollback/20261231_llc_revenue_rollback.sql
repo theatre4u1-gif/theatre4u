@@ -91,41 +91,9 @@ select jsonb_build_object(
 );
 $function$;
 
--- This one books Stripe totals on top of the bank deposits again.
-CREATE OR REPLACE FUNCTION public.import_stripe_income_to_ledger()
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-declare inserted int;
-begin
-  with closed as (
-    select date_trunc('month', month)::date as m,
-           sum(coalesce(revenue_cents,0) - coalesce(refunded_cents,0)) as net
-    from stripe_revenue_summary
-    where date_trunc('month', month) >= date '2026-08-01'
-      and date_trunc('month', month) <  date_trunc('month', now())
-    group by 1
-  ),
-  to_add as (
-    select c.m, c.net from closed c
-    where c.net > 0
-      and not exists (
-        select 1 from business_ledger b
-        where b.type = 'income' and b.source = 'stripe'
-          and date_trunc('month', b.entry_date) = c.m
-      )
-  ),
-  ins as (
-    insert into business_ledger (entry_date, type, category, amount_cents, note, source, created_by)
-    select m, 'income', 'Subscriptions', net, 'Stripe revenue (auto-imported, closed month)', 'stripe', null
-    from to_add
-    returning 1
-  )
-  select count(*) into inserted from ins;
-  return inserted;
-end $function$;
+-- import_stripe_income_to_ledger is left as the new version (returns 0) on purpose. The old one adds every
+-- missing month back to business_ledger, on top of the bank deposits, which would undo the Jan 5 2027 cleanup.
+-- Its old text is in this file's first version (commit f4ca764).
 
 select cron.alter_job(jobid, schedule := '30 14 * * *') from cron.job where jobname = 'theatre4u-reconcile-stripe';
 drop function public.get_llc_revenue();

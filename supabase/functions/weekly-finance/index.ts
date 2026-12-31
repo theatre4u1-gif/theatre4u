@@ -4,7 +4,7 @@
 // Emails a reminder digest to admin@theatre4u.org: income booked, card revenue by brand, this month's expenses so far,
 //      and which recurring vendors have not been logged yet (expenses can't be read from email
 //      server-side, so Bob adds those receipts in admin.artstracker).
-// Triggered by pg_cron "theatre4u-weekly-finance" Mondays at 15:00 UTC (8am Pacific). Deployed live
+// Triggered by pg_cron "theatre4u-weekly-finance" Mondays at 15:00 UTC (7am Pacific in winter, 8am in summer). Deployed live
 // 2026-08-30 (verify_jwt false). SQL: public.get_finance_digest()
 // (migration weekly_finance_functions). Test without sending: GET .../functions/v1/weekly-finance?dry=1
 // STYLE: no hyphens or dashes anywhere in the copy (Bob's preference).

@@ -32,7 +32,7 @@ create view public.llc_revenue_by_month with (security_invoker = on) as
 select to_char(happened_at at time zone 'America/Los_Angeles', 'YYYY-MM') as month,
        brand,
        coalesce(sum(amount_cents) filter (where kind = 'charge'), 0)::bigint as sales_cents,
-       coalesce(sum(amount_cents) filter (where kind in ('charge','refund','refund_failure','dispute','dispute_reversal','partial_capture_reversal')), 0)::bigint as revenue_cents,
+       coalesce(sum(amount_cents) filter (where kind in ('charge','refund','refund_failure','charge_failure','dispute','dispute_reversal','partial_capture_reversal')), 0)::bigint as revenue_cents,
        (coalesce(sum(fee_cents), 0) - coalesce(sum(amount_cents) filter (where kind = 'fee'), 0))::bigint as fee_cents,
        count(*) filter (where kind = 'charge') as payments
 from public.stripe_money

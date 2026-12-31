@@ -1,4 +1,5 @@
 // Every Stripe payment is counted once, under the right brand. Usage: node tests/revenue/revenue-by-brand.check.mjs
+import { readFileSync } from "node:fs";
 import { loadReconcile } from "./fake-services.mjs";
 let fails = 0; const is = (m, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); console.log((ok ? "PASS  " : "FAIL  ") + m + (ok ? "" : `  got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`)); if (!ok) fails++; };
 const now = Math.floor(Date.now() / 1000), ago = d => now - d * 86400;
@@ -17,7 +18,9 @@ function pay(product, customer, cents, days, { invoice = true, payout } = {}) {
   return k;
 }
 const back = (k, cents, days, customer, kind = "refund", payout) => stripe.balance_transactions.push({ id: `txn_${kind}_${++n}`, reporting_category: kind, amount: -cents, fee: 0, net: -cents, currency: "usd", created: ago(days), in_payout: payout, source: { payment_intent: `pi_${k}`, customer } });
-const lines = () => { const by = {}; db.stripe_money.filter(r => ["charge", "refund", "dispute"].includes(r.kind)).forEach(r => { by[r.brand] = (by[r.brand] || 0) + r.amount_cents; }); return by; };
+// The kinds that count as revenue, read from the SQL so this check can't drift from it.
+const KINDS = readFileSync(new URL("../../supabase/staged/20261231_llc_revenue.sql", import.meta.url), "utf8").match(/where kind in \(([^)]+)\)/)[1].replace(/'/g, "").split(",");
+const lines = () => { const by = {}; db.stripe_money.filter(r => KINDS.includes(r.kind)).forEach(r => { by[r.brand] = (by[r.brand] || 0) + r.amount_cents; }); return by; };
 
 pay("p_t4u", "c_t4u", 1500, 20, { payout: "po_1" });
 pay("p_t4u", "c_mus", 1500, 20, { payout: "po_1" });                       // joined as a music program: ArtsTracker
@@ -65,6 +68,16 @@ db.stripe_payments.push({ stripe_invoice_id: stripe.invoices.at(-1).id });
 db.stripe_money.forEach(r => { r.payout_id ??= "older"; });
 back(claw, 1000, 7, "c_t4u"); stripe.payouts.push({ id: "po_3", amount: -1000, created: ago(6), arrival_date: ago(6), reconciliation_status: "not_applicable" }); await s.run();
 is("money Stripe takes back from the bank is tied to the refund", db.stripe_money.filter(r => r.payout_id === "po_3").map(r => r.amount_cents), [-1000]);
+// Stripe also lists that refund inside the next ordinary payout; it must stay with the deposit it was taken back in.
+pay("p_t4u", "c_t4u", 1500, 5, { payout: "po_4" }); db.stripe_payments.push({ stripe_invoice_id: stripe.invoices.at(-1).id });
+stripe.balance_transactions.find(t => t.reporting_category === "refund" && t.created === ago(7)).in_payout = "po_4";
+stripe.payouts.push({ id: "po_4", amount: 1440, created: ago(4), arrival_date: ago(4), reconciliation_status: "completed" });
+const split = () => ["po_3", "po_4"].map(id => db.stripe_money.filter(r => r.payout_id === id).map(r => r.amount_cents));
+await s.run(); is("a refund Stripe lists under two payouts stays with the first", split(), [[-1000], [1500]]);
+await s.run(); is("and still does on the next run", split(), [[-1000], [1500]]);
+const held = lines().Theatre4u, fail = pay("p_t4u", "c_t4u", 15000, 3); db.stripe_payments.push({ stripe_invoice_id: stripe.invoices.at(-1).id });
+back(fail, 15000, 2, "c_t4u", "charge_failure"); await s.run();
+is("a bank payment that fails later comes off", lines().Theatre4u, held);
 
 const total = JSON.stringify(lines());
 s.broken = "balance_transactions"; const bad = await s.run();

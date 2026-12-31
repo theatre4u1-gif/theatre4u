@@ -29,7 +29,7 @@ const WINDOW_DAYS = 45;  // how far back the schools payment log is checked
 const SETTLE_DAYS = 4;   // past Stripe's own retry window
 
 const UNSORTED = "Unsorted";
-const REVENUE_KINDS = ["charge", "refund", "refund_failure", "dispute", "dispute_reversal", "partial_capture_reversal"];
+const REVENUE_KINDS = ["charge", "refund", "refund_failure", "charge_failure", "dispute", "dispute_reversal", "partial_capture_reversal"];
 
 // Every page of a Stripe list. A Stripe error or an over-long list stops the run: half a list would look like
 // a drop in revenue.
@@ -115,6 +115,7 @@ async function syncMoney(now: number, products: Map<string, Row>, invoices: Row[
   for (let i = 0; i < rows.length; i += 500) await db(sb.from("stripe_money").upsert(rows.slice(i, i + 500), { onConflict: "id" }));
 
   // Which payout each movement went out in. Oldest first; a payout already noted is skipped.
+  // Stripe can list one refund under two payouts (after taking money back from the bank), so the first one keeps it.
   const payouts = (await stripeAll(`payouts?status=paid&created[gte]=${since}`)).sort((a, b) => a.created - b.created);
   for (const po of payouts) {
     if ((await db(sb.from("stripe_money").select("id").eq("payout_id", po.id).limit(1))).length) continue;
@@ -127,7 +128,7 @@ async function syncMoney(now: number, products: Map<string, Row>, invoices: Row[
       if (left.reduce((a: number, r: Row) => a + r.net_cents, 0) === po.amount) ids = left.map((r: Row) => r.id);
     }
     const patch = { payout_id: po.id, payout_date: new Date(po.arrival_date * 1000).toISOString().slice(0, 10) };
-    for (let i = 0; i < ids.length; i += 100) await db(sb.from("stripe_money").update(patch).in("id", ids.slice(i, i + 100)));
+    for (let i = 0; i < ids.length; i += 100) await db(sb.from("stripe_money").update(patch).in("id", ids.slice(i, i + 100)).is("payout_id", null));
   }
   return { moves: rows.length, unsorted: rows.filter((r) => r.brand === UNSORTED) };
 }
