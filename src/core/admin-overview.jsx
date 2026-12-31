@@ -7,6 +7,8 @@ import React, { useState, useEffect, useContext } from "react";
 import { SB } from "./supabase.js";
 import { AdminBackContext } from "./admin-back.js";
 import { ProgramDetail } from "./admin-program.jsx";
+import { LlcRevenueTable, LlcPaymentsTable } from "./admin-llc-revenue.jsx";
+import { revenueLines, pacificMonth } from "../lib/llc-revenue.js";
 import { BreakEvenTracker } from "./admin-breakeven.jsx";
 import { AdminContentReports } from "./admin-reports.jsx";
 import { DataHealthDashboard } from "./admin-health.jsx";
@@ -93,28 +95,6 @@ function ProgramsTable({ rows, onToggleBeta, busyId, onOpen, usageMap }) {
   );
 }
 
-function PaymentsTable({ rows }) {
-  return (
-    <div style={{ overflowX: "auto", border: "1px solid #e6e0d6", borderRadius: 10 }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", background: "#fff" }}>
-        <thead><tr><th style={th}>Program</th><th style={th}>Amount</th><th style={th}>Plan</th><th style={th}>Status</th><th style={th}>Date</th></tr></thead>
-        <tbody>
-          {rows.length === 0 && <tr><td style={td} colSpan={5}>No payments yet this month.</td></tr>}
-          {rows.map((p, i) => (
-            <tr key={i}>
-              <td style={td}><div style={{ fontWeight: 700 }}>{p.org_name || p.customer_name || "—"}</div><div style={{ fontSize: 11.5, color: "#9a9284" }}>{p.customer_email || ""}</div></td>
-              <td style={{ ...td, fontWeight: 700 }}>{fmtMoney(p.amount_cents)}{p.refunded ? <span style={{ color: "#c0392b", fontWeight: 600, fontSize: 11 }}> (refunded)</span> : ""}</td>
-              <td style={td}>{p.plan || "—"}</td>
-              <td style={td}>{p.status || "—"}</td>
-              <td style={td}>{fmtDate(p.stripe_created_at || p.created_at)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 function SimpleTable({ cols, rows, empty }) {
   return (
     <div style={{ overflowX: "auto", border: "1px solid #e6e0d6", borderRadius: 10 }}>
@@ -171,9 +151,8 @@ export function OverviewDashboard({ door = "all" }) {
   const [usageMap, setUsageMap] = useState({});
   const [itemsMap, setItemsMap] = useState({});
   const [pv, setPv] = useState([]);
-  const [payments, setPayments] = useState([]);
   const [sessions, setSessions] = useState([]);
-  const [rev, setRev] = useState(0);
+  const [rev, setRev] = useState(null); // get_llc_revenue; null when it could not be read
   const [reports, setReports] = useState([]);
   const [feedback, setFeedback] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -199,12 +178,11 @@ export function OverviewDashboard({ door = "all" }) {
         const weekAgo = new Date(Date.now() - 7 * DAY).toISOString();
         const d30 = new Date(Date.now() - 30 * DAY).toISOString();
         const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-        const [orgsRes, usageRes, pvRes, revRes, payRes, sessRes, repRes, fbRes, leadRes, labRes] = await Promise.all([
+        const [orgsRes, usageRes, pvRes, revRes, sessRes, repRes, fbRes, leadRes, labRes] = await Promise.all([
           SB.from("orgs").select("id,name,email,plan,temp_pro,founding_member,stripe_subscription_id,created_at,last_seen,deleted_at,location,city,vertical,signup_domain,owner_id,account_status"),
           SB.from("org_platform_usage").select("org_id,last_item_added,last_exchange_activity,total_items").limit(20000),
           SB.from("page_views").select("page,utm_source,referrer,session_id").gte("created_at", weekAgo).limit(20000),
-          SB.from("stripe_revenue_summary").select("month,revenue_cents,refunded_cents"),
-          SB.from("stripe_payments_current").select("org_name,customer_name,customer_email,amount_cents,plan,status,refunded,stripe_created_at,created_at").gte("stripe_created_at", monthStart).order("stripe_created_at", { ascending: false }).limit(2000),
+          SB.rpc("get_llc_revenue"),
           SB.from("app_sessions").select("org_id,email,plan,started_at,last_seen_at").gte("started_at", d30).order("started_at", { ascending: false }).limit(20000),
           SB.from("content_reports").select("id,status,created_at").limit(2000),
           SB.from("beta_feedback").select("id,org_name,category,rating,status,created_at").order("created_at", { ascending: false }).limit(2000),
@@ -217,14 +195,12 @@ export function OverviewDashboard({ door = "all" }) {
         setUsageMap(um); setItemsMap(im);
         setOrgs((orgsRes.data || []).filter(o => !o.deleted_at));
         setPv(pvRes.data || []);
-        setPayments(payRes.data || []);
+        setRev(revRes.error ? null : revRes.data);
         setSessions((sessRes.data || []).map(s => ({ ...s, mins: Math.max(0, Math.round((new Date(s.last_seen_at) - new Date(s.started_at)) / 60000)) })));
         setReports(repRes.data || []);
         setFeedback(fbRes.data || []);
         setLeads(leadRes.data || []);
         setLabelOrders(labRes.data || []);
-        const cur = (revRes.data || []).find(r => { const m = new Date(r.month); return m.getFullYear() === now.getFullYear() && m.getMonth() === now.getMonth(); });
-        setRev(cur ? (cur.revenue_cents - (cur.refunded_cents || 0)) : 0);
       } catch (e) { if (alive) setErr(e.message || String(e)); }
     })();
     return () => { alive = false; };
@@ -247,6 +223,7 @@ export function OverviewDashboard({ door = "all" }) {
   if (err) return <div style={{ padding: 24, color: "#c0392b" }}>Couldn't load Pulse: {err}</div>;
   if (!orgs) return <div style={{ padding: 24, color: "#888" }}>Loading Pulse…</div>;
 
+  const revNow = revenueLines(rev?.months, m => m === pacificMonth());
   const preLaunch = new Date() < new Date("2026-09-01T07:00:00Z");
   const weekAgo = new Date(Date.now() - 7 * DAY).toISOString();
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
@@ -322,7 +299,7 @@ export function OverviewDashboard({ door = "all" }) {
     else if (drill.type === "feedback") { title = "Feedback"; body = <SimpleTable empty="No feedback yet." rows={feedback} cols={[{ h: "Program", cell: r => r.org_name || "—" }, { h: "Type", cell: r => r.category || "—" }, { h: "Rating", cell: r => r.rating != null ? r.rating + "★" : "—" }, { h: "Status", cell: r => <span style={badge((r.status || "new") === "new" ? "#e91e63" : "#8a8272")}>{r.status || "new"}</span> }, { h: "When", cell: r => fmtDate(r.created_at) }]} />; }
     else if (drill.type === "leads") { title = "Beta leads"; body = <SimpleTable empty="No leads yet." rows={leads} cols={[{ h: "Program", cell: r => r.org || "—" }, { h: "Name", cell: r => r.name || "—" }, { h: "Email", cell: r => r.email || "—" }, { h: "Type", cell: r => r.type || "—" }, { h: "Converted", cell: r => r.converted ? "✓" : "—" }, { h: "When", cell: r => fmtDate(r.created_at) }]} />; }
     else if (drill.type === "labels") { title = "Label orders"; body = <SimpleTable empty="No label orders." rows={labelOrders} cols={[{ h: "Order", cell: r => (r.id || "").slice(0, 8) }, { h: "Status", cell: r => <span style={badge((r.status || "") === "pending" ? "#c07a00" : "#1a7f37")}>{r.status || "—"}</span> }, { h: "When", cell: r => fmtDate(r.created_at) }]} />; }
-    else if (drill.type === "payments") { title = "Payments this month"; body = <PaymentsTable rows={payments} />; }
+    else if (drill.type === "payments") { title = "Artstracker LLC revenue"; body = rev ? <><LlcRevenueTable data={rev} /><div style={{ height: 18 }} /><LlcPaymentsTable rows={rev.recent.slice(0, 50)} /></> : <div>Couldn't load revenue. Reload to try again.</div>; }
     else if (drill.type === "sessions") { title = "Recent sessions (last 30 days)"; body = <SessionsTable rows={sessions.slice(0, 200)} />; }
     else if (drill.type === "traffic") {
       title = "Traffic this week";
@@ -400,7 +377,7 @@ export function OverviewDashboard({ door = "all" }) {
 
       <H>Money & traffic{door !== "all" ? " (all sites)" : ""}</H>
       <div style={grid}>
-        <Card label="Revenue this month" value={fmtMoney(rev)} sub="Stripe · click for payments" accent="#1a7f37" onClick={() => setDrill({ type: "payments" })} />
+        <Card label="Artstracker LLC revenue this month" value={rev ? fmtMoney(revNow.total) : "—"} sub={rev ? Object.entries(revNow.by).map(([b, c]) => b + " " + fmtMoney(c)).join(" · ") : "couldn't load"} accent="#1a7f37" onClick={() => setDrill({ type: "payments" })} />
         <Card label="Visitors this week" value={visitors7} sub={pv.length.toLocaleString() + " page views"} onClick={() => setDrill({ type: "traffic" })} />
         <Card label="Avg session length" value={avgMin != null ? avgMin + " min" : "—"} sub={avgMin != null ? sessions.length + " sessions · click for list" : "collecting — new tracking"} onClick={() => setDrill({ type: "sessions" })} />
       </div>
