@@ -1,4 +1,4 @@
-// BinTrove sign-up helpers: where a new household came from, first-run hand-off, and
+// BinTrove sign-up helpers: where a new household came from, and
 // detecting browsers built into social apps. BinTrove only — school doors never call these.
 import { IS_BINTROVE } from "./config.js";
 
@@ -78,23 +78,6 @@ export function isBrandNew(createdAt, now = Date.now()) {
   return Number.isFinite(t) && Math.abs(now - t) < NEW_ACCOUNT_MS;
 }
 
-// What opens first for a new household: people from the holiday page land on the one-photo
-// scan it promised; everyone else on Add Item. Read once by app-root after the account loads.
-export function setHolidayVisitor(store = session()) { try { store.setItem("bt_from_holiday", "1"); } catch (e) { /* ignore */ } }
-export function firstRunStep(store = session()) {
-  try { return store.getItem("bt_from_holiday") === "1" ? "scan" : "add"; } catch (e) { return "add"; }
-}
-// Ask app-root to open that step, once per household on this device.
-export function startFirstRun(orgId, { tab = session(), device = local() } = {}) {
-  try {
-    const k = "bt_first_run_" + orgId;
-    if (device.getItem(k)) return;
-    device.setItem(k, "1");
-    tab.setItem("bt_open_add_first", firstRunStep(tab));
-  } catch (e) { /* ignore */ }
-}
-
 if (IS_BINTROVE && typeof window !== "undefined") {
   captureSource(window.location.search, document.referrer);
-  if (isHolidayPath(window.location.pathname)) setHolidayVisitor();
 }

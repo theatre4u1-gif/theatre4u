@@ -23,23 +23,23 @@ export function stripeLink(baseUrl, userId, userEmail) {
   } catch { return baseUrl; }
 }
 
-// ── BinTrove (consumer home-inventory) — annual-only at launch ──────────────
+// ── BinTrove (consumer home-inventory) — monthly or yearly ───────────────
 // Live Stripe price IDs (product prod_VQeOWT8WqxNtrr). The webhook's PRICE_TO_HOME maps
-// these prices → orgs.home_plan. BINTROVE_LINKS get the payment-link URLs once created.
+// these prices → orgs.home_plan. close-home and home-plan list them too; plans.test.js checks all four agree.
+// The monthly prices are on their own products, so the yearly-only BINNEW20 coupon can't apply to them.
 export const BINTROVE_PRICE_IDS = {
-  starter:   "price_1UPn5uBRkceXoRsJ1KDkvxb9", // $24/yr
-  home:      "price_1UPn6fBRkceXoRsJCKN8IGLT", // $59/yr
-  home_plus: "price_1UPn6UBRkceXoRsJTZUcCOOg", // $89/yr
+  starter:   { monthly: "price_1Us4raBRkceXoRsJBdDiCYMs", annual: "price_1UPn5uBRkceXoRsJ1KDkvxb9" }, // $3/mo · $24/yr
+  home:      { monthly: "price_1Us4raBRkceXoRsJmFgiGE7T", annual: "price_1UPn6fBRkceXoRsJCKN8IGLT" }, // $7/mo · $59/yr
+  home_plus: { monthly: "price_1Us4rbBRkceXoRsJb9hkblu7", annual: "price_1UPn6UBRkceXoRsJTZUcCOOg" }, // $10/mo · $89/yr
 };
 export const BINTROVE_LINKS = {
-  starter:   "https://buy.stripe.com/3cIeVcgNb4150Hh2ErgA80j", // $24/yr
-  home:      "https://buy.stripe.com/cNi28q8gF9lp3TtgvhgA80k", // $59/yr
-  home_plus: "https://buy.stripe.com/aFa14m0OdeFJ0Hhdj5gA80l", // $89/yr
+  starter:   { monthly: "https://buy.stripe.com/4gM6oG8gF0OT1Ll92PgA80n", annual: "https://buy.stripe.com/3cIeVcgNb4150Hh2ErgA80j" },
+  home:      { monthly: "https://buy.stripe.com/8x28wO2WlfJNblV6UHgA80o", annual: "https://buy.stripe.com/cNi28q8gF9lp3TtgvhgA80k" },
+  home_plus: { monthly: "https://buy.stripe.com/00w3cubsRbtxcpZ2ErgA80p", annual: "https://buy.stripe.com/aFa14m0OdeFJ0Hhdj5gA80l" },
   // ── BinTrove Move — $29 one-time, 30-day unlimited pass ──
-  // PASTE the Stripe Payment Link URL here once created (see hub). The link must carry
-  // metadata type=bintrove_move and after_completion redirect to https://bintrove.com/?paid=1.
-  // The stripe-webhook grants home_plan=move + plan_expires_at=now+30d off that metadata,
-  // so it does NOT need the price ID. Empty string = Move not yet live (UI hides it).
+  // The link must carry metadata type=bintrove_move; the BinTrove stripe-webhook grants the pass
+  // off that, not the price ID. Shown to free homes only. Empty string = the Account page hides it.
+  // Database rule, expiry job and release steps: backends/bintrove/MOVE-PASS.md
   move:      "https://buy.stripe.com/8x2bJ0eF39lp61B92PgA80m", // $29 one-time · price_1UQfaIBRkceXoRsJATOZsmgK · metadata type=bintrove_move
 };
 // ── BinTrove AI Scan allotments ─────────────────────────────────────────────
@@ -81,23 +81,25 @@ export function schoolScanLimitFor(plan) {
   return SCHOOL_SCAN_LIMITS[plan || "free"] || SCHOOL_SCAN_LIMITS.free;
 }
 
+// shareWith: people a home can be shared with, not counting its owner. The database enforces it
+// (home_share_limit in backends/bintrove/staged-sql/20261227_home_sharing.sql) — keep the two in sync.
 export const BINTROVE_PLANS_DEF = {
-  free:      { label:"Free",      maxBins:3,        maxItems:30,       annualPrice:0,  users:1,
+  free:      { label:"Free",      maxBins:3,        maxItems:30,       annualPrice:0,  shareWith:0,
     blurb:"Try it out — catalog a few bins and see how it works.",
     features:["QR labels for every bin","Photos, search & locations","CSV export"] },
-  starter:   { label:"Starter",   maxBins:10,       maxItems:100,      annualPrice:24, users:1,
+  starter:   { label:"Starter",   maxBins:10,       maxItems:100,      monthlyPrice:3,  annualPrice:24, shareWith:0,
     blurb:"A closet, the garage, or your holiday bins.",
     features:["Everything in Free","10 bins · 100 items","1 user"] },
-  home:      { label:"Home",      maxBins:30,       maxItems:300,      annualPrice:59, users:2,
+  home:      { label:"Home",      maxBins:30,       maxItems:300,      monthlyPrice:7,  annualPrice:59, shareWith:2,
     blurb:"A whole household — share with your partner.",
     features:["Everything in Starter","30 bins · 300 items","Share with 2 people"] },
-  home_plus: { label:"Home Plus", maxBins:Infinity, maxItems:Infinity, annualPrice:89, users:5,
+  home_plus: { label:"Home Plus", maxBins:Infinity, maxItems:Infinity, monthlyPrice:10, annualPrice:89, shareWith:5,
     blurb:"No limits — perfect for a big house or a move.",
     features:["Everything in Home","Unlimited bins & items","Share with up to 5"] },
   // One-time Move pass: unlimited for 30 days, then reverts to Free (data preserved).
-  move:      { label:"Move", maxBins:Infinity, maxItems:Infinity, annualPrice:29, users:5, oneTime:true, windowDays:30,
+  move:      { label:"Move", maxBins:Infinity, maxItems:Infinity, annualPrice:29, shareWith:5, oneTime:true, windowDays:30,
     blurb:"Moving? Unlimited bins & items for 30 days — one payment, no subscription.",
-    features:["Unlimited bins & items for 30 days","150 AI scans to catalog fast","Household sharing","All data preserved after it ends"] },
+    features:["Unlimited bins & items for 30 days","150 AI scans to catalog fast","Share with up to 5","All data preserved after it ends"] },
 };
 
 export const PLANS_DEF = {

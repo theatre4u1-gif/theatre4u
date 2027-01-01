@@ -47,9 +47,9 @@ export function Reports({ items, plan="free", org=null, userId=null, userEmail=n
     // commas, quotes and line breaks, which used to split a row across columns.
     const esc = v => '"'+String(v==null?"":v).replace(/"/g,'""')+'"';
     // BinTrove: an insurance-ready inventory + value list (no Exchange columns; includes
-    // Value + Purchase date/vendor). School/arts: the full catalog incl. Exchange fields.
+    // Value + Purchase date/store). School/arts: the full catalog incl. Exchange fields.
     const h = IS_BINTROVE
-      ? ["Label ID","Name","Category","Condition","Size","Qty","Location","Availability","Value ($)","Purchased","Vendor","Tags","QR URL","Image URL","Notes","ID","Added"]
+      ? ["Label ID","Name","Category","Condition","Size","Qty","Location","Availability","Value ($)","Purchased","Store","Tags","QR URL","Image URL","Notes","ID","Added"]
       : ["Label ID","Name","Category","Condition","Size","Qty","Location","Availability","Market","Rent","Sale","Loan Period (wks)","Deposit","Tags","QR URL","Image URL","Notes","ID","Added"];
     const rows=items.map(i=> IS_BINTROVE
       ? [i.display_id||"",i.name,i.category,i.condition,i.size,i.qty,i.location,i.avail,

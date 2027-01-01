@@ -1,6 +1,7 @@
 // APP ROOT — the main authenticated app shell/router. Extracted from App.jsx.
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { SB, activateDemoStore, callEdgeFn } from "./supabase.js";
+import { SB, activateDemoStore, callEdgeFn, signInIsHere } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { getVertical, getCats, getCatGfx, VERTICALS_LIST, getExchangeName, getTerm } from "../lib/verticals.js";
 import { US_STATES, STATE_NAMES, zipToCoords, milesBetween, geocodeLocation } from "../lib/geo.js";
 import { BG, usp } from "../lib/backgrounds.js";
@@ -9,7 +10,7 @@ import { EM } from "./messages.js";
 import { TERMS_CONTENT, PRIVACY_CONTENT } from "./legal.js";
 import { authErrKey, getRefCode, isDemoMode, fmt$, parseCSV, autoMatch, postShareText, resizeImg, fbShare, getPointsName, itemShareUrl, itemShareText, CSV_FIELDS, uid } from "./helpers.js";
 import { AuthOverlay, GoogleProfileSetup } from "./auth.jsx";
-import { STRIPE_LINKS, stripeLink, PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
+import { STRIPE_LINKS, stripeLink, PLANS_DEF, BINTROVE_PLANS_DEF, UPGRADE_PLANS, betaPhase, graceEndDate } from "./plans.js";
 import { UpgradePrompt, UpgradePlans } from "./billing.jsx";
 import { CAT_GFX, CATS, CAT, CAT_MAP, CONDS, SIZES, AVAIL, MKT, setCustomCats, customCatsFor, getCatsMerged, setOrgLabels, vLabelOf, vIconOf, catLabelOf } from "./inventory.js";
 import { AdminHub, DistrictDashboard, SchoolCoordinatorDashboard } from "./admin.jsx";
@@ -23,18 +24,24 @@ import { FundingPage } from "./funding.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
 import { HOSTNAME, IS_THEATRE4U, IS_ARTSTRACKER, IS_BINTROVE, APP_NAME, APP_SUBTITLE, APP_EMAIL, APP_URL, ADMIN_EMAILS, isAdminEmail, ADMIN_EMAIL, LOGO_ICON, FAVICON, TOUCH_ICON, LOGO_FULL, LOGO_MARK, SUPABASE_URL } from "./config.js";
 import { BinTroveAuthScreen } from "./bintrove-auth.jsx";
-import { recordSignup, isBrandNew, startFirstRun } from "./bintrove-signup.js";
+import { ClosedHome } from "./bintrove-close.jsx";
+import { recordSignup, isBrandNew } from "./bintrove-signup.js";
+import { wantsFirstPhoto, takePhotoLink } from "./bintrove-first-steps.js";
 import { saveScan, takeScan } from "./bintrove-scan.js";
 import { PromoBar, useCurrentSale } from "./promo-bar.jsx";
 import { canBuyOnSale, withSaleCode } from "./promo.js";
 import { BinTroveAccount } from "./bintrove-account.jsx";
+import { usePlanArrival } from "./bintrove-arrival.js";
+import { BinsAndItems } from "./bintrove-nav.jsx";
 import { BinTroveHome } from "./bintrove-home.jsx";
+import { JoinHome } from "./bintrove-sharing.jsx";
+import { captureHomeInvite, dropHomeInvite, loadSharedHomes, ownHomeInUse, inviteInfo as homeInviteInfo } from "./home-sharing.js";
 import { POINT_EARN_RATES, POINTS_PER_DOLLAR, POINTS_FREE_MONTH, POINTS_MAX_BALANCE, POINTS_EXPIRE_DAYS, PLATFORM_FEE_PCT, POINTS_MIN_REDEEM, MILESTONE_POINTS } from "./points-config.js";
 import { Ic } from "./icons.jsx";
-import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight } from "./ui.jsx";
+import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight, ItemsShortNotice } from "./ui.jsx";
 import { PIN_COLORS, ROW_LABELS, COL_LABELS } from "./storage-map.js";
 import { QR } from "./qr.js";
-import { ItemForm, ItemDetail } from "./items.jsx";
+import { ItemForm, ItemDetail, itemProblemText } from "./items.jsx";
 import { FeedbackWidget } from "./feedback.jsx";
 import { Dashboard } from "./dashboard.jsx";
 import { Inventory } from "./inventory-page.jsx";
@@ -92,10 +99,21 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   });
   const [publicItemId,     setPublicItemId]     = useState(() => _parseHash(window.location.hash).itemId);
   const [deepLinkLocation, setDeepLinkLocation] = useState(() => _parseHash(window.location.hash).locationId);
+  // BinTrove: a link inviting this person to share someone's home (/#/join/<secret>), kept until used.
+  const [homeInvite, setHomeInvite] = useState(() => IS_BINTROVE ? captureHomeInvite() : null);
+  const [homeInviteFor, setHomeInviteFor] = useState(null); // whose home it is, or why the link doesn't work
+  useEffect(()=>{
+    if(!homeInvite){ setHomeInviteFor(null); return; }
+    let live = true;
+    homeInviteInfo(SB, homeInvite).then(r=>{ if(live) setHomeInviteFor(r); });
+    return ()=>{ live = false; };
+  },[homeInvite]);
+  const closeHomeInvite = () => { dropHomeInvite(); setHomeInvite(null); };
   const [deepLinkCategory, setDeepLinkCategory] = useState(null);
   const [publicOrgSlug,    setPublicOrgSlug]    = useState(() => _parseHash(window.location.hash).orgSlug);
   useEffect(()=>{
     const onHash = () => {
+      if (IS_BINTROVE) { const inv = captureHomeInvite(true); if (inv) { setHomeInvite(inv); return; } }
       const { itemId, locationId, orgSlug } = _parseHash(window.location.hash);
       setPublicItemId(itemId);
       setDeepLinkLocation(locationId);
@@ -121,7 +139,10 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [plan,setPlanState] = useState("free"); // derived from org.plan
   const [page,setPage]     = useState("dashboard");
   const [addSignal,setAddSignal] = useState(0); // bump to auto-open the Add-Item form on the inventory page
-  const [scanSignal,setScanSignal] = useState(0); // BinTrove: bump to auto-open "Scan several items" there
+  const [closedHome,setClosedHome] = useState(null); // BinTrove: this person closed their account
+  const [binSignal,setBinSignal] = useState(0); // BinTrove: bump to open "Add a bin" there. All three go back to 0 once used.
+  const [photoSignal,setPhotoSignal] = useState(0); // BinTrove: bump to open the one-button "take a photo" screen there
+  const itemsKnown = useRef(false); // the item list loaded, so "nothing saved" is a fact and not a failed request
   const [deepLinkItem,setDeepLinkItem] = useState(null); // scanned item id → open its detail in-app
   const [legalPage,setLegalPage] = useState(null);
   const [mob,setMob]       = useState(false);
@@ -144,6 +165,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
   const [creditBalance, setCreditBalance] = useState(0);
   const [onboardingStep, setOnboardingStep] = useState(null); // null=loading, 0-4
   const [schoolItems,setSchoolItems]     = useState([]);
+  const wantedSchool = useRef(null);
+  // Also tells a school that is still loading that the user has left.
+  const leaveSchool = () => { wantedSchool.current = null; setActiveSchool(null); };
   const [schoolLoading,setSchoolLoading] = useState(false);
   const [custCatVer,setCustCatVer] = useState(0); // bumped when custom categories reload, forces re-render
   const [facDistrict,setFacDistrict]= useState(null); // district this user facilitates (full-edit browse), or null
@@ -208,6 +232,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         setLoaded(false); setNeedsProfile(false);
         return;
       }
+      if(!signInIsHere()) return; // another tab's sign-in, not ours (see supabase.js)
       // Supabase re-fires SIGNED_IN / TOKEN_REFRESHED every time the browser tab
       // regains focus. If it's the SAME signed-in user, do nothing — reloading here
       // would reset the current page and wipe any in-progress form the user is on.
@@ -220,18 +245,20 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     return()=>subscription.unsubscribe();
   },[]);
 
-  // First-run activation: once a brand-new BinTrove account finishes loading, jump straight
-  // to the inventory page with the Add-Item dialog open, so the user lands on "add your first
-  // item" instead of hunting for it. One-shot, gated by a flag set at account creation.
+  // BinTrove: a home with nothing saved opens on one button, "Take a photo of what's in one bin", and so
+  // does the reminder email's link. Looked at once per visit. A scanned label, an invite to another home
+  // or coming back from paying goes first.
+  const firstLook=useRef(false);
   useEffect(()=>{
-    if(!loaded || !IS_BINTROVE) return;
-    let flag=null; try{ flag=sessionStorage.getItem("bt_open_add_first"); }catch(e){}
-    if(flag){
-      try{ sessionStorage.removeItem("bt_open_add_first"); }catch(e){}
-      setPage("inventory");
-      if(flag==="scan") setScanSignal(n=>n+1); else setAddSignal(n=>n+1);
-    }
-  },[loaded]);
+    if(!loaded || !user){ firstLook.current=false; return; } // someone else may sign in on this page next
+    if(!IS_BINTROVE || demoStore || firstLook.current) return;
+    firstLook.current=true;
+    const fromLink=takePhotoLink();
+    let paid=false; try{ paid=/[?&](payment_success|session_id|paid|cancelled)=/.test(window.location.search) || !!sessionStorage.getItem("bt_returned"); }catch(e){}
+    if(!wantsFirstPhoto({ org, itemCount:items.length, itemsKnown:itemsKnown.current, fromLink, busy: !!(homeInvite||publicItemId||deepLinkLocation||deepLinkItem||paid) })) return;
+    setPage("inventory"); setPhotoSignal(n=>n+1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[loaded, user]);
 
   // ── On load: if ?signin=1 or ?signup=1 in URL, open auth modal immediately ──
   useEffect(()=>{
@@ -269,6 +296,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     } catch(e) {}
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const planArrival = usePlanArrival({ enabled: IS_BINTROVE && loaded && !demoStore, user, org, setOrg });
 
   // ── Detect post-Stripe-payment redirect and refresh org plan ────────────────
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState("");
@@ -329,13 +358,18 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // membership queries below see them. No-op for users with nothing pending.
       try { await SB.rpc("claim_pending_memberships"); } catch (e) { /* non-fatal */ }
       // Check if user is a member of one or more orgs (team member or program director)
-      const { data: memberRows } = await SB.from("org_members")
+      // BinTrove homes shared with someone come through a function that leaves out the owner's
+      // billing, email and notes; the row itself stays private to the owner.
+      const { data: memberRows } = IS_BINTROVE ? { data: await loadSharedHomes(SB) } : await SB.from("org_members")
         .select("org_id, role, vertical, orgs(*)")
         .eq("user_id", user.id);
       // Load EVERY org this user OWNS (owner_id-based, Phase 8) — a multi-program owner
       // now sees all owned programs in the switcher, not just the one whose id === user.id.
       // Owned entries take precedence over a membership on the same org (owner > member).
       const { data: ownedOrgs } = await SB.from("orgs").select("*").eq("owner_id", user.id);
+      // BinTrove: closing covers the whole sign-in, so this comes before any home, shared ones too.
+      const closed = IS_BINTROVE && (ownedOrgs || []).find(o => o.id === user.id && o.account_status && o.account_status !== "active");
+      if (closed) { setClosedHome(closed); setLoaded(true); return; }
       let memberList = (ownedOrgs || []).map(o => ({ org_id: o.id, role: null, orgs: o, _own: true }));
       for (const m of (memberRows || [])) {
         if (!memberList.some(e => e.org_id === m.org_id)) memberList = [...memberList, m];
@@ -344,7 +378,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
       // Pick the active program: a saved preference if still valid, else the prior
       // default (first REAL membership), else the first owned org.
-      const savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      let savedId = (()=>{ try { return localStorage.getItem("t4u_active_program"); } catch(e){ return null; } })();
+      if (IS_BINTROVE && !savedId && memberRows.length && await ownHomeInUse(SB, user.id)) savedId = user.id;
       const firstRealRow = (memberRows && memberRows.length) ? memberRows[0] : null;
       const defaultEntry = firstRealRow
         ? (memberList.find(e => e.org_id === firstRealRow.org_id) || memberList[0] || null)
@@ -366,7 +401,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         : null;
       setMemberVerticals(_memberVerticals);
 
-      const{data:orgRow}=await SB.from("orgs").select("*").eq("id",targetOrgId).single();
+      const{data:orgRow}=(IS_BINTROVE && realMembership) ? {data:realMembership.orgs}
+        : await SB.from("orgs").select("*").eq("id",targetOrgId).single();
       // Guard the legacy "org.id === user.id ⇒ owner" fallback. If the user owns no orgs
       // (owner_id) and holds no membership, and the org that happens to share their user id
       // has been handed to someone else (owner_id now points to another user), it is no
@@ -386,7 +422,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
             id:user.id, name:homeName, email:user.email, director_name:nm||null,
             type:"", phone:"", location:"", bio:"",
             kind:"home", home_plan:"free", vertical:"home", verticals_enabled:["home"], org_type:"home",
-            terms_accepted_at:new Date().toISOString(), terms_version:"2026-08",
+            terms_accepted_at:new Date().toISOString(), terms_version:"2026-12",
           },{onConflict:"id",ignoreDuplicates:false});
           try { fetch(`${SUPABASE_URL}/functions/v1/signup-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:user.id,org_email:user.email,is_team_member:false})}).catch(()=>{}); } catch(e){}
           setLoaded(false); return; // reload; the org now exists, so this branch won't re-enter
@@ -418,7 +454,6 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       // BinTrove: first load of a brand-new household. A database trigger creates the org with
       // the login, so this (not the "no org" branch above) is where every new home passes through.
       if(IS_BINTROVE && orgData && !realMembership && isBrandNew(orgData.created_at)){
-        startFirstRun(orgData.id);
         recordSignup(SB, orgData.id, user.app_metadata?.provider || "email");
       }
       // OAuth (Google) login tracking — the password path logs at sign-in; OAuth redirects skip
@@ -444,7 +479,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
           }catch(_){}
         }
       }catch(_){}
-      const{data:itemData}=await SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}).limit(2000);
+      const{data:itemData}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
+      itemsKnown.current=!!itemData;
       if(itemData) setItems(itemData);
       // Facilitator detection — if this user facilitates a district, load it + its schools (full-edit browse)
       const { data: facRows } = await SB.from("district_members")
@@ -558,15 +594,17 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     if(!row.rack_slot      || row.rack_slot==="")        row.rack_slot        = null;
     return row;
   };
-  const add = useCallback(async(item)=>{
+  const add = useCallback(async(item,{stay=false}={})=>{
     const row=sanitizeItemRow({...item,org_id:activeOrgId, vertical: item.vertical || activeVertical || org?.vertical || "theatre"});
     const{data,error}=await SB.from("items").insert(row).select().single();
     if(error){
       if(IS_BINTROVE && /BINTROVE_CAP/.test(error.message||"")){
+        if(org?._isMember){ alert("This home has reached its plan's item limit. Its owner can upgrade to add more."); return null; }
+        if(stay){ alert("You've reached your plan's item limit. Upgrade on the Account page to add more."); return null; } // a scanned list is still open
         alert("You've reached your plan's item limit. Upgrade to add more — opening your account.");
         setMob(false); setPage("profile"); return null;
       }
-      alert("Could not save item: "+error.message); console.error(error); return null;
+      alert(await itemProblemText(error)); return null;
     }
     if(data){
       setItems(p=>[data,...p]);
@@ -606,7 +644,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     if(!payload.pin_id           ||payload.pin_id===""           )payload.pin_id           = null;
     if(!payload.rack_slot        ||payload.rack_slot===""        )payload.rack_slot         = null;
     const{data,error}=await SB.from("items").update(payload).eq("id",item.id).select().single();
-    if(error){ alert("Could not update item: "+error.message); console.error(error); return; }
+    if(error){ alert(await itemProblemText(error)); return null; }
     if(data){
       setItems(p=>p.map(x=>x.id===item.id?data:x));
       // If a funding source + cost is set, upsert the expenditure linked to this item
@@ -636,6 +674,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         }
       }
     }
+    return data || null; // saved row, or null, so the form knows whether to close
   },[user,activeOrgId]);
 
   const del = useCallback(async(id)=>{
@@ -684,14 +723,14 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   const nav = p => {
     // Handle special onboarding actions
-    if (p === "inventory-csv") { setPage("inventory"); setMob(false); setActiveSchool(null);
+    if (p === "inventory-csv") { setPage("inventory"); setMob(false); leaveSchool();
       window.history.pushState({ t4uPage: "inventory" }, "", window.location.pathname);
       // Signal inventory to open CSV modal after mount
       setTimeout(()=>window.__t4u_open_csv&&window.__t4u_open_csv(), 400); return; }
-    if (p === "sample") { setPage("dashboard"); setMob(false); setActiveSchool(null);
+    if (p === "sample") { setPage("dashboard"); setMob(false); leaveSchool();
       window.history.pushState({ t4uPage: "dashboard" }, "", window.location.pathname);
       setTimeout(()=>window.__t4u_load_samples&&window.__t4u_load_samples(), 400); return; }
-    setPage(p); setMob(false); setActiveSchool(null);
+    setPage(p); setMob(false); leaveSchool();
     // Push a history entry so browser back button navigates within the app
     window.history.pushState({ t4uPage: p }, "", window.location.pathname);
   };
@@ -724,9 +763,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       const p = e.state?.t4uPage;
       // BinTrove: a label scanned into an open tab also lands here, with no state. Leave the
       // address alone so the hashchange handler above can read which label it was.
-      if (!p && IS_BINTROVE && /^#\/(item|location)\//.test(window.location.hash)) return;
+      if (!p && IS_BINTROVE && /^#\/(item|location|join)\//.test(window.location.hash)) return;
       if (p) {
-        setPage(p); setMob(false); setActiveSchool(null);
+        setPage(p); setMob(false); leaveSchool();
       } else {
         // No state means we've gone back past our first entry — push again to trap
         window.history.pushState({ t4uPage: page }, "", window.location.pathname);
@@ -755,10 +794,13 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // Switch into a school's context (district admin only)
   const switchSchool = useCallback(async (school) => {
-    if (!school) { setActiveSchool(null); setSchoolItems([]); return; }
+    wantedSchool.current = school?.id || null;
+    setSchoolItems([]); // never show the last school's items or count under this one's name
+    if (!school) { setActiveSchool(null); return; }
     setActiveSchool(school);
     setSchoolLoading(true);
-    const { data } = await SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false });
+    const { data } = await loadAll(() => SB.from("items").select("*").eq("org_id", school.id).order("added", { ascending: false }));
+    if (wantedSchool.current !== school.id) return; // they have already moved on to another school
     setSchoolItems(data || []);
     setSchoolLoading(false);
     setPage("inventory");
@@ -776,6 +818,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       setCustomCats(data||[]);
       setCustCatVer(v=>v+1);
     });
+    if(IS_BINTROVE && org?._isMember){ setOrgLabels(org.vertical_labels||null, org.category_labels||null); return ()=>{ cancelled=true; }; }
     // Per-org department/category name overrides for the active org.
     SB.from("orgs").select("vertical_labels,category_labels").eq("id", oid).maybeSingle().then(({data})=>{
       if(cancelled) return;
@@ -785,9 +828,11 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     return ()=>{ cancelled=true; };
   },[activeSchool, org?.id]);
 
-  // Handle invite token — after login, accept the invite
+  // Handle invite token — after login, accept the invite. District invites link the loaded
+  // program, so they wait for it; team invites don't need one.
+  const inviteReady = pendingInviteType === "team" || loaded;
   useEffect(() => {
-    if (!user || !pendingInvite) return;
+    if (!user || !pendingInvite || !inviteReady) return;
     const itype = localStorage.getItem("t4u_pending_invite_type") || "district";
 
     const clearInvite = () => {
@@ -851,11 +896,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // ── DISTRICT INVITE (district_invites) ────────────────────────────
-      const { data: invite } = await SB.from("district_invites")
-        .select("*, districts(id,name)")
-        .eq("token", pendingInvite)
-        .eq("status", "pending")
-        .single();
+      // Returns only the invite matching this token — district_invites is not publicly readable
+      const { data: invite } = await SB.rpc("get_district_invite", { p_token: pendingInvite }).maybeSingle();
       if (!invite) {
         clearInvite();
         alert("This invite link has expired or has already been used. Ask your district administrator to send a fresh invite link.");
@@ -875,10 +917,22 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         return;
       }
 
+      // Link a program this person owns: the open one, or else their own when the app opened
+      // another program where they are only a team member.
+      const ownedPrograms = memberships.filter(m => m._own).map(m => m.orgs);
+      const program = (org?.id && !org._isMember) ? org
+        : (ownedPrograms.find(o => o.id === user.id) || ownedPrograms[0]);
+      if (!program) {
+        if (needsProfile) return; // keep the invite; it runs on the next page load after they finish setup
+        clearInvite();
+        alert("This invite links a program to a district, and your account doesn't own a program. Ask your district administrator for help.");
+        return;
+      }
+
       // Check if this org is already in a different district
-      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", activeOrgId).single();
+      const { data: currentOrg } = await SB.from("orgs").select("district_id,name").eq("id", program.id).single();
       if (currentOrg?.district_id && currentOrg.district_id !== invite.district_id) {
-        const districtName = invite.districts?.name || "this district";
+        const districtName = invite.district_name || "this district";
         const confirmed = window.confirm(
           `Your account (${currentOrg.name || user.email}) is currently linked to another district.\n\n` +
           `Accepting this invite will move your account to "${districtName}".\n\n` +
@@ -888,16 +942,26 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
       }
 
       // Link org to district + mark invite accepted
-      const { error: joinErr } = await SB.from("orgs").update({ district_id: invite.district_id, role: "school_admin" }).eq("id", activeOrgId);
-      if(joinErr){ alert("Couldn't join the district — please try again."); return; }
-      await SB.from("district_invites").update({ status: "accepted", accepted_at: new Date().toISOString() }).eq("id", invite.id);
+      const { data: joined, error: joinErr } = await SB.rpc("accept_district_invite", { p_token: pendingInvite, p_org_id: program.id });
+      if (joinErr) { alert("Couldn't join the district — please try again."); return; }
+      if (!joined?.success) { clearInvite(); alert(joined?.error || "Couldn't join the district. Ask your district administrator for help."); return; }
       clearInvite();
       // Reload org data to pick up new district_id
-      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", activeOrgId).single();
-      if (updatedOrg) setOrg(updatedOrg);
-      alert(`✓ You've joined ${invite.districts?.name || "the district"}! Your account and inventory are now linked. Welcome to ${APP_NAME}.`);
+      const { data: updatedOrg } = await SB.from("orgs").select("*").eq("id", program.id).single();
+      if (updatedOrg && program.id === org?.id) setOrg(updatedOrg);
+      alert(`✓ You've joined ${invite.district_name || "the district"}! ${currentOrg?.name || "Your program"} and its inventory are now linked. Welcome to ${APP_NAME}.`);
     })();
-  }, [user, pendingInvite]);
+  // org, memberships and needsProfile are read once the program has loaded; re-running on them would accept twice.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, pendingInvite, inviteReady]);
+
+  // BinTrove: a scanned label belongs to another home this person can open, so open that home there.
+  const openOtherHome = (orgId, scan) => {
+    if (!memberships.some(m=>m.org_id===orgId)) return;
+    try { localStorage.setItem("t4u_active_program", orgId); } catch(e) { return; }
+    saveScan(scan);
+    window.location.reload();
+  };
 
   // Navigate to inventory when location QR is scanned and user is logged in
   useEffect(()=>{
@@ -1007,7 +1071,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
 
   // BinTrove (app.bintrove.com): logged-out users get the consumer sign-up/sign-in — NOT the school landing.
   // Only triggers when IS_BINTROVE; Theatre4u/ArtsTracker are byte-identical.
-  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} onAuth={u=>{setUser(u);}}/></>);
+  if(!user && IS_BINTROVE) return(<><style>{CSS}</style><PromoBar/><BinTroveAuthScreen key={btScan?.kind||"visit"} scanned={btScan?.kind} invite={homeInvite?homeInviteFor:null} onAuth={u=>{setUser(u);}}/></>);
+
+  if(closedHome) return <ClosedHome home={closedHome} onSignOut={async()=>{ try{ await SB.auth.signOut(); }catch(e){} window.location.href="/"; }}/>;
 
   // Native app, not signed in → full-screen mobile sign-in (no desktop landing page).
   if(!user && IS_NATIVE_APP) return(
@@ -1066,8 +1132,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   </div>
                 </div>
                 <div style={{marginTop:8,display:"flex",alignItems:"center",gap:6}}>
-                  <span style={{padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
-                    {plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
+                  {/* In a home someone shares with me, its plan isn't mine to see or change. */}
+                  <span style={{display:IS_BINTROVE&&org?._isMember?"none":undefined,padding:"2px 8px",background:plan==="free"?"rgba(255,255,255,.08)":plan==="pro"?"rgba(212,168,67,.2)":"rgba(66,165,245,.2)",color:plan==="free"?"rgba(255,255,255,.35)":plan==="pro"?"var(--gold)":"#42a5f5",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>
+                    {IS_BINTROVE?(BINTROVE_PLANS_DEF[org?.home_plan]||BINTROVE_PLANS_DEF.free).label+" Plan":plan==="free"?"Free Plan":plan==="pro"?"Pro":"District"}
                   </span>
                   {IS_ARTSTRACKER && org?.vertical && (
                     <span style={{padding:"2px 8px",background:"rgba(212,168,67,.15)",color:"var(--goldink)",borderRadius:9,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:1,display:"inline-flex",alignItems:"center",gap:4}}>
@@ -1081,9 +1148,9 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     value={org?.id || ""}
                     onChange={e=>{ try{ localStorage.setItem("t4u_active_program", e.target.value);}catch(err){} window.location.reload(); }}
                     style={{marginTop:8,width:"100%",padding:"6px 8px",borderRadius:7,border:"1px solid var(--border)",background:"var(--surface)",color:"var(--linen)",fontSize:12,fontFamily:"inherit",cursor:"pointer"}}
-                    title="Switch between the programs you direct">
+                    title={IS_BINTROVE ? "Switch between homes" : "Switch between the programs you direct"} aria-label={IS_BINTROVE ? "Home" : "Program"}>
                     {memberships.map(m=>(
-                      <option key={m.org_id} value={m.org_id}>{m.orgs?.name || "Program"}</option>
+                      <option key={m.org_id} value={m.org_id}>{IS_BINTROVE ? (m.orgs?.name || "My Home") + (m._own ? "" : " (shared with you)") : (m.orgs?.name || "Program")}</option>
                     ))}
                   </select>
                 )}
@@ -1130,7 +1197,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   <div style={{ padding: "8px 10px", marginBottom: 6, background: "rgba(66,165,245,.12)", border: "1px solid rgba(66,165,245,.25)", borderRadius: 8, fontSize: 12 }}>
                     <div style={{ color: "#42a5f5", fontWeight: 700, marginBottom: 3 }}>📋 Viewing School</div>
                     <div style={{ color: "rgba(255,255,255,.75)", lineHeight: 1.3, marginBottom: 6 }}>{activeSchool.name}</div>
-                    <button onClick={() => { setActiveSchool(null); setPage(plan==="district" ? "district" : "facschools"); }}
+                    <button onClick={() => { leaveSchool(); setPage(plan==="district" ? "district" : "facschools"); }}
                       style={{ fontSize: 11, color: "rgba(255,255,255,.6)", background: "none", border: "1px solid rgba(255,255,255,.2)", borderRadius: 5, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" }}>
                       {plan==="district" ? "← Back to District" : "← Back to Schools"}
                     </button>
@@ -1147,12 +1214,12 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                          : n.community ? {color: page===n.id ? undefined : "rgba(82,153,224,.85)"}
                          : {}}>
                     <span className="sb-ico">{n.admin ? "🔧" : n.district ? "🏢" : n.ico}</span>
-                    <span>{n.label}</span>
+                    {IS_BINTROVE && n.id==="inventory" ? <span><span>{n.label}</span><BinsAndItems orgId={org?.id} items={items.length} page={page}/></span> : <span>{n.label}</span>}
                     {n.admin && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(212,168,67,.2)",color:"var(--goldink)",borderRadius:4,fontWeight:700,letterSpacing:1}}>ADMIN</span>}
                     {n.district && <span style={{marginLeft:"auto",fontSize:9,padding:"1px 5px",background:"rgba(66,165,245,.2)",color:"#42a5f5",borderRadius:4,fontWeight:700,letterSpacing:1}}>DIST</span>}
                     {n.id==="messages"   && unreadCount>0    && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{unreadCount}</span>}
                     {n.id==="requests"   && pendingReqCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}}>{pendingReqCount}</span>}
-                    {n.id==="inventory"  && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
+                    {n.id==="inventory"  && !IS_BINTROVE && items.length>0 && <span className="sb-badge">{activeSchool ? schoolItems.length : items.length}</span>}
                     {n.id==="inventory"  && pendingReviewCount>0 && <span className="sb-badge" style={{background:"var(--red)",color:"#fff"}} title="Submissions awaiting your approval">{pendingReviewCount} to review</span>}
                     {n.id==="marketplace"&& listed>0       && <span className="sb-badge">{listed}</span>}
                     {n.id==="productions"&& <span className="sb-badge" style={{background:"rgba(212,168,67,.2)",color:"var(--goldink)"}}>{getVertical(curVertical)?.icon || "🎭"}</span>}
@@ -1192,7 +1259,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                       ❓ Help & Tutorials
                     </a>
                   )}
-                  {plan==="free"&&!isAdmin&&(
+                  {plan==="free"&&!isAdmin&&!(IS_BINTROVE&&(org?._isMember||org?.home_plan==="home_plus"))&&(
                     <button className="btn btn-sm btn-full" style={{background:"linear-gradient(135deg,var(--gold),var(--amber))",border:"none",color:"#1a0f00",fontSize:13,fontWeight:800,padding:"9px 12px",letterSpacing:.2}} onClick={()=>nav(IS_BINTROVE?"profile":"settings")}>
                       ⭐ Upgrade Plan
                     </button>
@@ -1262,6 +1329,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                 <button className="btn btn-g btn-sm" onClick={()=>nav("settings")}>See plans</button>
               </div>
             )}
+            <ItemsShortNotice/>
             {/* Post-payment success banner */}
             {paymentSuccessMsg&&(
               <div style={{background:"linear-gradient(135deg,rgba(76,175,80,.15),rgba(76,175,80,.08))",
@@ -1342,17 +1410,18 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     }}/>}
                   {page==="messages"    && <Messages userId={activeOrgId} orgName={org?.name} openConvId={openConvId} onClearOpenConv={()=>setOpenConvId(null)} onUnreadChange={async()=>{ const{count}=await SB.from("messages").select("id",{count:"exact",head:true}).eq("read",false).neq("sender_id",activeOrgId); setUnreadCount(count||0); }}/>}
                   {page==="dashboard"   && (IS_BINTROVE
-                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }}/>
+                    ? <BinTroveHome items={vItems} org={viewOrg} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} openAdd={()=>{ setAddSignal(n=>n+1); nav("inventory"); }} openAddBin={()=>{ setBinSignal(n=>n+1); nav("inventory"); }} openPhoto={()=>{ setPhotoSignal(n=>n+1); nav("inventory"); }}/>
                     : <Dashboard   items={vItems} org={viewOrg} plan={plan} pointBalance={creditBalance} goInventory={(cat)=>{ if(cat) setDeepLinkCategory(cat); nav("inventory"); }} goMarketplace={()=>nav("marketplace")} goCommunity={()=>nav("community")} goProfile={()=>nav("profile")} goPoints={()=>nav("points")}/>)}
-                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openScanSignal={scanSignal} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }}/>}
+                  {page==="inventory"   && !activeSchool && <Inventory   items={vItems} onAdd={add} onEdit={edit} onDelete={del} userId={org?.id || user?.id} plan={plan} memberRole={memberRole} org={viewOrg} enableLoans={!memberRole && !IS_BINTROVE} onImported={(data)=>setItems(data)} onItemSync={(id,av)=>setItems(p=>p.map(x=>x.id===id?{...x,avail:av}:x))} deepLinkLocationId={deepLinkLocation} onDeepLinkConsumed={()=>setDeepLinkLocation(null)} deepLinkCategory={deepLinkCategory} onDeepLinkCategoryConsumed={()=>setDeepLinkCategory(null)} openAddSignal={addSignal} openPhotoSignal={photoSignal} onLookAround={()=>nav("dashboard")} deepLinkItemId={deepLinkItem} onDeepLinkItemConsumed={()=>setDeepLinkItem(null)} onUpgrade={()=>{ setMob(false); setPage("profile"); }} onOtherHome={IS_BINTROVE?openOtherHome:null} onRemoved={ids=>{ const gone=new Set(ids); setItems(p=>p.filter(x=>!gone.has(x.id))); }} onItemsPatched={(ids,patch)=>{ const hit=new Set(ids); setItems(p=>p.map(x=>hit.has(x.id)?{...x,...patch}:x)); }} openBinSignal={binSignal} onSignalsUsed={IS_BINTROVE?()=>{ setAddSignal(0); setPhotoSignal(0); setBinSignal(0); }:null}/>}
                   {page==="inventory"   && activeSchool && (
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>
                       : <Inventory items={schoolItems}
-                          onAdd={async(item)=>{ const row=sanitizeItemRow({...item,org_id:activeSchool.id}); const{data,error}=await SB.from("items").insert(row).select().single(); if(error){alert("Could not save item: "+error.message);console.error(error);return;} if(data) setSchoolItems(p=>[data,...p]); }}
-                          onEdit={async(item)=>{ const pl=sanitizeItemRow({...item}); delete pl.id; delete pl.org_id; delete pl.added; const{data,error}=await SB.from("items").update(pl).eq("id",item.id).select().single(); if(error){alert("Could not update item: "+error.message);console.error(error);}else if(data) setSchoolItems(p=>p.map(x=>x.id===item.id?data:x)); }}
+                          onAdd={async(item)=>{ const row=sanitizeItemRow({...item,org_id:activeSchool.id}); const{data,error}=await SB.from("items").insert(row).select().single(); if(error){alert(await itemProblemText(error));return null;} if(data) setSchoolItems(p=>[data,...p]); return data||null; }}
+                          onEdit={async(item)=>{ const pl=sanitizeItemRow({...item}); delete pl.id; delete pl.org_id; delete pl.added; const{data,error}=await SB.from("items").update(pl).eq("id",item.id).select().single(); if(error){alert(await itemProblemText(error));return null;} if(data) setSchoolItems(p=>p.map(x=>x.id===item.id?data:x)); return data||null; }}
                           onDelete={async(id)=>{ await SB.from("items").delete().eq("id",id); setSchoolItems(p=>p.filter(x=>x.id!==id)); }}
                           onImported={(data)=>setSchoolItems(data)}
+                          onItemsPatched={(ids,put)=>{ const hit=new Set(ids); setSchoolItems(p=>p.map(x=>hit.has(x.id)?{...x,...put}:x)); }}
                           userId={activeSchool.id} plan={plan} org={activeSchool}
                           schoolName={activeSchool.name}
                           headerNote={<div style={{padding:"8px 12px",background:"rgba(66,165,245,.1)",border:"1px solid rgba(66,165,245,.2)",borderRadius:7,marginBottom:12,fontSize:12,color:"#42a5f5"}}>🏫 Editing inventory for <strong>{activeSchool.name}</strong></div>}
@@ -1363,8 +1432,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                   {page==="reports"     && <Reports     items={activeSchool ? schoolItems : vItems} plan={plan} org={viewOrg} userId={org?.id || user?.id} userEmail={user?.email}/>}
                   {page==="funding"     && <FundingPage userId={org?.id || user?.id} org={viewOrg} plan={plan}/>}
                   {page==="prop28"      && <Prop28Page  userId={org?.id || user?.id} org={viewOrg} onNav={nav}/>}
-                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
-              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
+                  {page==="profile"     && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} setOrg={setOrg} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <OrgProfilePage userId={org?.id || user?.id} org={org} setOrg={setOrg} plan={plan} items={items}/>)}
+              {page==="settings"    && (IS_BINTROVE ? <BinTroveAccount user={user} org={org} setOrg={setOrg} arrival={planArrival} hasOwnHome={memberships.some(m=>m._own)}/> : <Settings    org={org} setOrg={setOrg} onSeed={seed} user={user} userId={org?.id || user?.id} items={items} setItems={setItems} plan={plan} userEmail={user?.email} setPlan={setPlan} memberRole={memberRole}/>)}
                   {page==="district"    && (plan==="district" || ownsDistrict || facDistrict) && <DistrictDashboard user={user} plan={plan} onSwitchSchool={switchSchool} isFacilitator={!!facDistrict}/>}
                   {page==="myschool"    && isCoord && <SchoolCoordinatorDashboard user={user} onSwitchSchool={switchSchool}/>}
                   {page==="facschools"  && facDistrict && (
@@ -1410,6 +1479,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
           onMore={()=>setMob(m=>!m)}
         />
       )}
+
+      {IS_BINTROVE && homeInvite && <JoinHome token={homeInvite} info={homeInviteFor} email={user?.email} onClose={closeHomeInvite}/>}
 
       {/* ── Legal Modals ── */}
       {legalPage==="terms"&&<LegalModal title="Terms of Service" onClose={()=>setLegalPage(null)}>{TERMS_CONTENT.map(([h,b])=><div key={h} style={{marginBottom:16}}><div style={{fontWeight:700,color:"#d4a843",marginBottom:4,fontSize:13}}>{h}</div><div>{b}</div></div>)}</LegalModal>}

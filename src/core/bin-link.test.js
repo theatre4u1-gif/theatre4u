@@ -9,7 +9,7 @@ import * as web from "./bin-link.js";
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const html = read("../public/app.html");
 const block = html.split("// BEGIN_BIN_HELPERS")[1].split("// END_BIN_HELPERS")[0];
-const phone = new Function(block + "\nreturn { rememberBin, recallBin, pickDefaultBin, withBin, matchBinByText, capMessage };")();
+const phone = new Function(block + "\nreturn { rememberBin, recallBin, pickDefaultBin, withBin, matchBinByText, capMessage, skipBinAsk, binAskSkipped };")();
 
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 const GARAGE = { id: "b-garage", name: "Garage Shelf A", code: "G1" };
@@ -66,6 +66,17 @@ for (const [label, impl] of [["website", web], ["phone app", phone]]) {
       expect(impl.recallBin("org-1", broken)).toBe("");
     });
 
+    it("skipping the bin question is remembered per household; storage errors are ignored", () => {
+      const st = memStore();
+      expect(impl.binAskSkipped("org-1", st)).toBe(false);
+      impl.skipBinAsk("org-1", st);
+      expect(impl.binAskSkipped("org-1", st)).toBe(true);
+      expect(impl.binAskSkipped("org-2", st)).toBe(false);
+      const broken = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); } };
+      expect(() => impl.skipBinAsk("org-1", broken)).not.toThrow();
+      expect(impl.binAskSkipped("org-1", broken)).toBe(false);
+    });
+
     it("matchBinByText: exact name or label code, case/space-insensitive, unique only", () => {
       expect(impl.matchBinByText(BINS, "  garage   shelf a ")).toBe(GARAGE);
       expect(impl.matchBinByText(BINS, "x1")).toBe(XMAS);
@@ -84,7 +95,7 @@ for (const [label, impl] of [["website", web], ["phone app", phone]]) {
 
 describe("phone app wiring (app.html)", () => {
   it("BinTrove inserts go through withBin with the home vertical", () => {
-    const n = (html.match(/row = withBin\(row, curBin\); row\.vertical = "home";/g) || []).length;
+    const n = (html.match(/row = withBin\(row, bin\); row\.vertical = "home";/g) || []).length;
     expect(n).toBe(2); // single save + several-items save
   });
   it("new bins made on the phone are tagged home (so the website lists them)", () => {

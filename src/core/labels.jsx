@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { SB } from "./supabase.js";
+import { loadAll } from "./load-all.js";
+import { linkLabel, unlinkLabels } from "./label-link.js";
+import { ShowMore, useShowMore } from "./ui.jsx";
 import { CAT, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { APP_NAME, APP_EMAIL, APP_URL, IS_BINTROVE } from "./config.js";
@@ -96,19 +99,19 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
   useEffect(()=>{
     (async()=>{
       setLoadingItems(true);
-      const {data} = await SB.from("items")
+      const {data} = await loadAll(()=>SB.from("items")
         .select("id,name,category,location,location_id,display_id,added,condition,qty,img,size")
-        .eq("org_id",userId).order("added",{ascending:false}).limit(500);
+        .eq("org_id",userId).order("added",{ascending:false}));
 
       // Also load claimed labels so we know which items already have a physical label
-      const {data:claimed} = await SB.from("label_pool")
+      const {data:claimed} = await loadAll(()=>SB.from("label_pool")
         .select("code,item_id")
         .eq("org_id",userId)
-        .eq("status","claimed");
+        .eq("status","claimed"), "code");
 
       // Build a map: item_id → label code
       const labelMap = {};
-      (claimed||[]).forEach(l => { if(l.item_id) labelMap[l.item_id] = l.code; });
+      (claimed||[]).forEach(l => { if(l.item_id) labelMap[l.item_id] = labelMap[l.item_id] ? labelMap[l.item_id]+", "+l.code : l.code; });
 
       // Attach label_code to each item
       setMyItems((data||[]).map(i => ({ ...i, label_code: labelMap[i.id] || null })));
@@ -164,6 +167,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
 
   const allEntries = mode==="items" ? myItems.map(normItem) : myLocations.map(normLoc);
   const filtered = allEntries.filter(e => !search || e.search.includes(search.toLowerCase()));
+  const [shownCount, showMore] = useShowMore(mode+"|"+search);
   const selectedEntries = () => allEntries.filter(e=>selected.includes(e.id));
   const toggleSel = id => setSelected(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id]);
   const selAll    = () => setSelected(filtered.map(e=>e.id));
@@ -385,34 +389,23 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
     if(!code||!itemId){ setAssignMsg("⚠ Please enter a label code and select an item."); return; }
     setAssignSaving(true);
     setAssignMsg("");
-    try {
-      // Only update label_pool — do NOT touch display_id (that's the human-readable ID)
-      const { error } = await SB.from("label_pool")
-        .update({
-          status:     "claimed",
-          item_id:    itemId,
-          claimed_at: new Date().toISOString()
-        })
-        .eq("code", code)
-        .eq("org_id", userId);
-      if(error) throw error;
-      setMyItems(p => p.map(i => i.id === itemId ? { ...i, label_code: code } : i));
-      setAssignMsg("✅ Label " + code + " linked! Scanning it will now pull up that item.");
+    // Does not touch display_id (that's the human-readable ID)
+    const r = await linkLabel(code, userId, itemId);
+    if(r.ok) {
+      setMyItems(p => p.map(i => i.id !== itemId || (i.label_code||"").split(", ").includes(r.code) ? i
+        : { ...i, label_code: i.label_code ? i.label_code+", "+r.code : r.code }));
+      setAssignMsg("✅ Label " + r.code + " linked! Scanning it will now pull up that item.");
       setAssignCode(""); setAssignItem("");
-    } catch(e) {
-      setAssignMsg("❌ " + (e.message || "Label not found. Check the code matches your T4U pool."));
-    }
+    } else setAssignMsg("❌ " + r.message);
     setAssignSaving(false);
   };
 
   // Unassign a label from an item
   const doUnassign = async (item) => {
     if(!confirm("Unlink label from \"" + item.name + "\"? The code goes back to unassigned.")) return;
-    const { error } = await SB.from("label_pool")
-      .update({ status:"assigned", item_id:null, claimed_at:null })
-      .eq("item_id", item.id)
-      .eq("org_id", userId);
-    if(!error) setMyItems(p => p.map(i => i.id === item.id ? { ...i, label_code: null } : i));
+    const r = await unlinkLabels(userId, item.id);
+    if(!r.ok){ alert(r.message); return; }
+    setMyItems(p => p.map(i => i.id === item.id ? { ...i, label_code: null } : i));
   };
 
 
@@ -697,7 +690,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
                       :(myLocations.length===0?"Add storage boxes and locations in the Locations tab first — then print their labels here.":"No locations match your search.")}
                   </div>
                 ):(
-                  filtered.map(e=>{
+                  filtered.slice(0,shownCount).map(e=>{
                     const isSel = selected.includes(e.id);
                     return(
                       <div key={e.id} onClick={()=>toggleSel(e.id)}
@@ -728,6 +721,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
                     );
                   })
                 )}
+                <ShowMore shown={shownCount} total={filtered.length} onMore={showMore}/>
               </div>
             )}
             <div style={{fontSize:12,color:"var(--muted)"}}>
@@ -741,7 +735,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
       {tab==="assign"&&(
         <div>
           <p style={{fontSize:13,color:"var(--muted)",marginBottom:20}}>
-            Physical labels from your order each have a unique pre-printed code (like <strong style={{fontFamily:"monospace",color:"var(--amber)"}}>T4U-00142</strong>).
+            Physical labels from your order each have a unique pre-printed code (like <strong style={{fontFamily:"monospace",color:"var(--amber)"}}>T4U-000142</strong>).
             Enter the code and select the inventory item you want it to track.
             You can also assign labels to items you haven't cataloged yet — add them later.
           </p>
@@ -754,7 +748,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
                 <div>
                   <label style={labelStyle}>Label Code (from the sticker)</label>
                   <input value={assignCode} onChange={e=>setAssignCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. T4U-00142"
+                    placeholder="e.g. T4U-000142"
                     style={{...inputStyle,fontFamily:"monospace",fontWeight:700,fontSize:15,
                       color:"var(--amber)",letterSpacing:1}}/>
                 </div>
@@ -792,7 +786,7 @@ export function LabelsPage({ org, userId, items=[], isAdmin=false }) {
               <div style={{...card,padding:"14px 16px",background:"rgba(33,150,243,.04)",borderColor:"rgba(33,150,243,.2)"}}>
                 <div style={{fontWeight:700,fontSize:12,marginBottom:6}}>💡 How to find label codes</div>
                 <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.7}}>
-                  Your physical labels arrive with unique codes pre-printed (e.g. <code style={{fontFamily:"monospace",color:"var(--amber)"}}>T4U-00142</code>).
+                  Your physical labels arrive with unique codes pre-printed (e.g. <code style={{fontFamily:"monospace",color:"var(--amber)"}}>T4U-000142</code>).
                   Your code range is shown in your order history below — or check the email confirmation.
                   You can assign any code from your range to any item at any time.
                 </div>

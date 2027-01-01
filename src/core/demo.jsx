@@ -58,7 +58,7 @@ function createDemoStore() {
 
       select:   (cols) => {
         // If selecting with a nested join like "*, orgs(name,...)", enrich items with org data
-        if (cols && typeof cols === "string" && cols.includes("orgs(") && table === "items") {
+        if (cols && typeof cols === "string" && /orgs(:\w+)?\(/.test(cols) && table === "items") {
           chain._enrichWithOrg = true;
         }
         return chain;

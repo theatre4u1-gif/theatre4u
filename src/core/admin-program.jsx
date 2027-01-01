@@ -5,6 +5,7 @@
 // here), private message content is never shown, and every change is written to audit_log.
 import React, { useState, useEffect } from "react";
 import { SB, callEdgeFn } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { lastActiveTs } from "../lib/admin-metrics.js";
 
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—";
@@ -159,7 +160,7 @@ export function ProgramDetail({ org: seed, onBack, onChanged }) {
       setOrg(o);
       setEdit(EDIT_FIELDS.reduce((a, f) => (a[f.key] = o[f.key] || "", a), {}));
       SB.from("org_platform_usage").select("*").eq("org_id", seed.id).maybeSingle().then(({ data }) => alive && setUsage(data || {}));
-      SB.from("items").select("name,category,condition,created_at").eq("org_id", seed.id).order("created_at", { ascending: false }).limit(15)
+      SB.from("items").select("name,category,condition,added").eq("org_id", seed.id).order("added", { ascending: false }).limit(15)
         .then(({ data, error }) => { if (alive) setItems(error ? [] : (data || [])); });
     })();
     return () => { alive = false; };
@@ -345,8 +346,8 @@ export function ViewAsProgram({ orgId, orgName, onBack }) {
 
   useEffect(() => {
     let alive = true;
-    SB.from("items").select("name,category,condition,created_at").eq("org_id", orgId).order("created_at", { ascending: false }).limit(1000)
-      .then(({ data, error }) => { if (alive) setItems(error ? [] : (data || [])); });
+    loadAll(() => SB.from("items").select("id,name,category,condition,added").eq("org_id", orgId).order("added", { ascending: false }))
+      .then(({ data }) => { if (alive) setItems(data || []); });
     SB.from("productions").select("*").eq("org_id", orgId).limit(300)
       .then(({ data, error }) => { if (alive) setProds(error ? [] : (data || [])); });
     return () => { alive = false; };

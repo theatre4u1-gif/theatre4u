@@ -12,7 +12,7 @@ import { resizeImg, itemShareUrl, itemShareText, fmt$ } from "./helpers.js";
 import { CAT, CAT_GFX, MKT, customCatsFor, getCatsMerged, itemCat } from "./inventory.js";
 import { QR } from "./qr.js";
 import { printHtml, shareImageDataUrl, IS_NATIVE_APP, nativeTakePhoto } from "./native.js";
-import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage } from "./bin-link.js";
+import { rememberBin, recallBin, pickDefaultBin, withBin, capMessage, skipBinAsk, binAskSkipped, binsChanged } from "./bin-link.js";
 
 // Render a clean label (name, id, QR, location) to a PNG data URL — used in the
 // native app so Print/Save go through the OS share sheet instead of the browser.
@@ -137,14 +137,37 @@ async function moderateImage(publicUrl) {
   } catch (e) { return true; }
 }
 
+// Signed out for sure: no sign-in and no error. Offline, a sign-in due for renewal comes back empty WITH an
+// error; that person is still signed in, and telling them to reload would lose what they typed.
+async function reallySignedOut() {
+  try { const { data, error } = await SB.auth.getSession(); return !data?.session && !error; } catch (e) { return false; }
+}
+
+// What to tell someone whose item didn't save. The form stays open, so they can try again.
+export async function itemProblemText(error) {
+  console.error("Item not saved:", error);
+  const signedOut = await reallySignedOut();
+  const m = signedOut ? EM.itemSignedOut : EM.itemNotSaved;
+  return m.title + "\n\n" + m.body + (!signedOut && error?.message ? "\n\nDetails: " + error.message : "");
+}
+
+// Why the last upload failed, so the person is told the real reason.
+let photoProblem = EM.photoNotSaved;
+export const photoProblemText = (withTitle = true) => (withTitle ? photoProblem.title + "\n\n" : "") + photoProblem.body;
+
 export async function uploadPhoto(file, userId) {
+  photoProblem = EM.photoNotSaved;
   try {
     const dataUrl = await resizeImg(file, 800, 0.82);
     const res = await fetch(dataUrl);
     const blob = await res.blob();
     const path = userId + "/" + Date.now() + ".jpg";
     const { error } = await SB.storage.from("item-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false });
-    if (error) { console.error("Upload error:", error); return null; }
+    if (error) {
+      console.error("Upload error:", error);
+      if (await reallySignedOut()) photoProblem = EM.photoSignedOut;
+      return null;
+    }
     const { data } = SB.storage.from("item-photos").getPublicUrl(path);
     const url = data.publicUrl;
     if (MODERATION_ON && url) {
@@ -157,6 +180,13 @@ export async function uploadPhoto(file, userId) {
     }
     return url;
   } catch(e) { console.error("uploadPhoto failed:", e); return null; }
+}
+
+// BinTrove: a scan that never reaches the server leaves no trace there, so note it from here.
+// Only successful scans count toward the plan, so this never uses one up.
+export function logScanFailure(orgId, reason, mode = "single") {
+  if (!IS_BINTROVE || !orgId) return;
+  try { SB.from("ai_scan_log").insert({ org_id: orgId, brand: "bintrove", mode, status: "error:" + reason }).then(() => {}, () => {}); } catch (e) { /* never blocks the person */ }
 }
 
 export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,vertical="theatre",plan="free",suggestedTags=[],scanEnabled=true,customFields=[],presetBinId=null,onSaveNext=null}){
@@ -202,7 +232,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setUpl(true);
     const url = userId ? await uploadPhoto(file, userId) : await resizeImg(file);
     if(url) addImage(url);
-    if(!url){console.error("Photo upload failed"); alert(EM.photoTooLarge.title+"\n\n"+EM.photoTooLarge.body);}
+    if(!url){console.error("Photo upload failed"); alert(photoProblemText());}
     setUpl(false);
     if(fr.current)fr.current.value="";
   };
@@ -215,16 +245,16 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setScanErr(""); setScanInfo(null); setScanning(true);
     try{
       const url = userId ? await uploadPhoto(file, userId) : await resizeImg(file);
-      if(!url){ setScanErr("That photo couldn't be used — try another."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
+      if(!url){ logScanFailure(userId,"photo_not_uploaded"); setScanErr(photoProblemText(false)); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
       if(imgsOf(f).length<maxImg) addImage(url); // the scanned photo becomes the item photo
       const { data:{ session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`,{
         method:"POST",
         headers:{ "Content-Type":"application/json", "Authorization":`Bearer ${session?.access_token||""}` },
-        body: JSON.stringify({ url, vertical, categories: vCATS.map(c=>({id:c.id,label:c.label})), conditions: vCONDS }),
+        body: JSON.stringify({ url, vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: vCATS.map(c=>({id:c.id,label:c.label})), conditions: vCONDS }),
       });
       const d = await res.json().catch(()=>({}));
-      if(!res.ok || d.error){ setScanErr(d.message||"The scan didn't work — you can still add the item manually."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
+      if(!res.ok || d.error){ if(!d.error) logScanFailure(userId,"http_"+res.status); setScanErr(d.message||"The scan didn't work — you can still add the item manually."); setScanning(false); if(scanRef.current)scanRef.current.value=""; return; }
       const s = d.suggestion||{};
       setF(p=>({
         ...p,
@@ -237,7 +267,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       }));
       if(s.est_value!=null) setFundOpen(true); // reveal the value field we just filled
       setScanInfo({ confidence:s.confidence||"medium", used:d.used, limit:d.limit });
-    }catch(e){ setScanErr("The scan didn't work — you can still add the item manually."); }
+    }catch(e){ logScanFailure(userId,"no_answer"); setScanErr("The scan didn't work — you can still add the item manually."); }
     setScanning(false);
     if(scanRef.current)scanRef.current.value="";
   };
@@ -251,7 +281,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     SB.from("funding_sources").select("id,name,source_type").eq("org_id",userId).eq("vertical",vertical).eq("is_active",true).order("name")
       .then(({data})=>{ if(data) setFundSources(data); });
     SB.from("storage_locations").select("id,name,code,location_type,map_pins,rack_rows,rack_cols,rack_row_style,rack_col_style").eq("org_id",userId).eq("vertical",vertical).order("name")
-      .then(({data})=>{ if(data) setStorLocs(data); setStorLocsLoaded(true); });
+      .then(({data})=>{ if(data){ setStorLocs(data); setStorLocsLoaded(true); } }); // a failed load isn't "no bins"
   },[userId,vertical]);
 
   // ── BinTrove: "Which bin?" ──
@@ -268,7 +298,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[storLocs,storLocsLoaded,presetBinId,userId]);
   const chooseBin=id=>{
-    binTouched.current=true;
+    binTouched.current=true; setBinAsk(null); // picking up here answers the question too
     setF(p=>{
       const prev=storLocs.find(l=>String(l.id)===String(p.location_id))||null;
       const bin=storLocs.find(l=>String(l.id)===String(id))||null;
@@ -294,12 +324,41 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
     setQsaving(false);
     if(error){alert((IS_BINTROVE&&capMessage(error.message))||("Could not create location: "+error.message));return;}
     if(data){
-      if(IS_BINTROVE) binTouched.current=true;
-      setStorLocs(p=>[...p,data]);
+      if(IS_BINTROVE){ binTouched.current=true; setBinAsk(null); }
+      setStorLocs(p=>[...p,data]); binsChanged();
       upd("location_id",data.id);
       upd("location",data.name);
     }
     setQlocName("");setQlocCode("");setQloc(false);
+  };
+
+  // BinTrove: things saved without a bin can't be found by bin later, so ask once, at the moment of
+  // saving. Never asked when someone chose "Not in a bin yet" themselves, or skipped it before.
+  const[binAsk,setBinAsk]=useState(null); // null = not asking, else {id, name}: a bin picked, or a new one's name
+  const needsBin=()=>IS_BINTROVE&&!item&&storLocsLoaded&&!f.location_id&&!binTouched.current&&!binAskSkipped(userId);
+  const saveItem=async form=>{
+    setSvng(true);
+    try{ if(IS_BINTROVE&&!item) rememberBin(userId,form.location_id); await onSave(form); }
+    finally{ setSvng(false); }
+  };
+  const cantSave=!f.name.trim()||upl||svng; // the form stays editable while the question is open
+  const saveInBin=async()=>{
+    if(cantSave) return;
+    const name=binAsk.name.trim();
+    let bin=storLocs.find(l=>String(l.id)===String(binAsk.id))||null;
+    if(!bin){
+      if(!name) return;
+      setSvng(true);
+      const{data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical,name}).select("id,name,code").single();
+      setSvng(false);
+      if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return; }
+      bin=data; setStorLocs(p=>[...p,data]); binsChanged();
+    }
+    // Keep the choice in the form too, so if the item doesn't save, trying again won't make the bin twice.
+    binTouched.current=true;
+    const form=withBin(f,bin);
+    setF(form); setBinAsk(null);
+    await saveItem(form);
   };
 
   const addFundSource = async()=>{
@@ -324,7 +383,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           <label className="fl" htmlFor="bt-which-bin">Which bin?</label>
           <div style={{display:"flex",gap:6,alignItems:"center"}}>
             <select id="bt-which-bin" data-testid="bt-which-bin" className="fs" style={{flex:1}} value={f.location_id||""} onChange={e=>chooseBin(e.target.value)}>
-              <option value="">{storLocs.length?"Not in a bin yet":"No bins yet — add one →"}</option>
+              <option value="">{storLocs.length||!storLocsLoaded?"Not in a bin yet":"No bins yet — add one →"}</option>
               {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
             </select>
             <button type="button" className="btn btn-o btn-sm" style={{whiteSpace:"nowrap",flexShrink:0}}
@@ -367,7 +426,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       <div className="fg"><label className="fl">Category</label><select className="fs" value={f.category} onChange={e=>upd("category",e.target.value)}>{vCATS.map(c=><option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}</select></div>
       <div className="fg"><label className="fl">Condition</label><select className="fs" value={f.condition} onChange={e=>upd("condition",e.target.value)}>{vCONDS.map(c=><option key={c}>{c}</option>)}</select></div>
       {!IS_BINTROVE && <div className="fg"><label className="fl">Size</label>
-        <input className="fi" list="t4u-size-opts" value={f.size||""} onChange={e=>upd("size",e.target.value)} placeholder="e.g. M, 6, 42 Long, 44 Waist"/>
+        <input className="fi" list="t4u-size-opts" value={f.size||""} onChange={e=>upd("size",e.target.value)} placeholder={IS_BINTROVE?"e.g. Large, Queen, 9 ft":"e.g. M, 6, 42 Long, 44 Waist"}/>
         <datalist id="t4u-size-opts">{vSIZES.map(s=><option key={s} value={s}/>)}</datalist>
       </div>}
       {customFields.length>0 && customFields.map(cf=>(
@@ -550,7 +609,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           onChange={e=>upd("purchase_date",e.target.value)}/>
       </div>
       <div className="fg fu">
-        <label className="fl">Vendor / Supplier</label>
+        <label className="fl">{IS_BINTROVE?"Store":"Vendor / Supplier"}</label>
         <input className="fi" placeholder={IS_BINTROVE?"e.g. Amazon, Target, Costco":"e.g. Goodwill, Amazon, Drama Bookshop"}
           value={f.purchase_vendor||""} onChange={e=>upd("purchase_vendor",e.target.value)}/>
       </div>
@@ -604,15 +663,35 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
       </div>)}
       </>)}
 
+    {binAsk&&(
+      <div ref={el=>{ if(el&&!el.dataset.seen){ el.dataset.seen="1"; el.scrollIntoView({block:"center",behavior:"smooth"}); } }} data-testid="bt-ask-bin" role="group" aria-label="Which bin is it in?"
+        style={{gridColumn:"1/-1",marginTop:20,background:"#FFF3D6",border:"2px solid #D99A1C",borderRadius:12,padding:"14px 16px"}}>
+        <div style={{fontSize:16,fontWeight:800,color:"#0A5450",marginBottom:3}}>Which bin is it in?</div>
+        <div style={{fontSize:13,color:"#6b4e00",marginBottom:10,lineHeight:1.45}}>{storLocs.length?"Pick one so you can find it later.":"Name one so you can find it later."} <span data-testid="bt-ask-any-place">(It can also be a room, a shelf or a closet.)</span></div>
+        {storLocs.length>0&&(
+          <select data-testid="bt-ask-bin-pick" aria-label="Pick a bin" className="fs" style={{marginBottom:8}} value={binAsk.id} onChange={e=>setBinAsk({id:e.target.value,name:""})}>
+            <option value="">Pick a bin…</option>
+            {storLocs.map(l=><option key={l.id} value={l.id}>📦 {l.name}{l.code?" ("+l.code+")":""}</option>)}
+          </select>
+        )}
+        <input data-testid="bt-ask-bin-name" aria-label="New bin name" className="fi" autoFocus={!storLocs.length} placeholder={storLocs.length?"Or name a new bin":"e.g. "+EX_LOC}
+          value={binAsk.name} onChange={e=>setBinAsk({id:"",name:e.target.value})} onKeyDown={e=>{ if(e.key==="Enter"){ e.preventDefault(); saveInBin(); } }}/>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:12}}>
+          <button type="button" data-testid="bt-ask-bin-save" className="btn btn-g" disabled={cantSave||(!binAsk.id&&!binAsk.name.trim())} style={{opacity:cantSave||(!binAsk.id&&!binAsk.name.trim())?.45:1}} onClick={saveInBin}>{upl?"Uploading…":svng?"Saving…":"Save in this bin"}</button>
+          <button type="button" data-testid="bt-ask-bin-skip" className="btn btn-o" disabled={cantSave} style={{opacity:cantSave?.45:1}} onClick={()=>{ skipBinAsk(userId); setBinAsk(null); saveItem(withBin(f,null)); }}>Skip for now</button>
+        </div>
+      </div>
+    )}
+
     {/* Save / Cancel — always visible at bottom of form */}
     {/* Buttons wrap on phones: BinTrove's three on one line made the whole form wider than the window. */}
-    <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end",gridColumn:IS_BINTROVE?"1/-1":undefined,
+    {!binAsk&&<div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end",gridColumn:IS_BINTROVE?"1/-1":undefined,
       marginTop:20,paddingTop:16,borderTop:"1px solid var(--border)"}}>
       <button type="button" className="btn btn-o" onClick={onCancel}>Cancel</button>
       <button type="button" className="btn btn-g"
         disabled={!f.name.trim()||upl||svng}
         style={{opacity:!f.name.trim()||upl||svng?0.45:1}}
-        onClick={async()=>{if(!f.name.trim()||svng)return;setSvng(true);try{if(IS_BINTROVE&&!item)rememberBin(userId,f.location_id);await onSave(f);}finally{setSvng(false);}}}>
+        onClick={async()=>{if(!f.name.trim()||svng)return;if(needsBin()){setBinAsk({id:"",name:qlocName});return;}await saveItem(f);}}>
         {upl?"Uploading…":svng?"Saving…":item?"Save Changes":"Add Item"}
       </button>
       {IS_BINTROVE && !item && onSaveNext && f.location_id && (
@@ -623,7 +702,7 @@ export function ItemForm({item,onSave,onCancel,userId,marketplaceEnabled=false,v
           Add &amp; next item in this bin
         </button>
       )}
-    </div>
+    </div>}
 
     </div>
   );
@@ -718,7 +797,7 @@ export function ItemDetail({item,onEdit,onDelete,userId=null,schoolName=null, ca
       </div>
       {(item.tags||[]).length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:16}}>{item.tags.map(t=><span key={t} style={{background:"rgba(196,118,26,.12)",color:"var(--cog)",fontSize:12.5,fontWeight:700,padding:"3px 9px",borderRadius:3}}>#{t}</span>)}</div>}
       <div className="dt-sec"><h3>Details</h3>
-        {[...(schoolName?[["School Site",<span style={{fontWeight:700,color:"#42a5f5"}}>🏫 {schoolName}</span>]]:[]),["Condition",item.condition],["Size",item.size],["Quantity",item.qty],["Availability",item.avail],["Location",item.location||"—"],...(item.custom?Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=>[k,v]):[]),["Notes",item.notes||"—"],["Added",item.added?new Date(item.added).toLocaleDateString():"—"],...(item.display_id?[["Item ID",<span style={{fontWeight:800,fontSize:14,color:"var(--amber)",fontFamily:"monospace",letterSpacing:1}}>{item.display_id}</span>]]:[]),["UUID",<span style={{fontFamily:"monospace",fontSize:11,color:"var(--faint)"}}>{item.id}</span>]].map(([l,v])=>(
+        {[...(schoolName?[["School Site",<span style={{fontWeight:700,color:"#42a5f5"}}>🏫 {schoolName}</span>]]:[]),["Condition",item.condition],["Size",item.size],["Quantity",item.qty],["Availability",item.avail],[IS_BINTROVE?"Bin":"Location",item.location||"—"],...(item.custom?Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=>[k,v]):[]),["Notes",item.notes||"—"],["Added",item.added?new Date(item.added).toLocaleDateString():"—"],...(item.display_id?[["Item ID",<span style={{fontWeight:800,fontSize:14,color:"var(--amber)",fontFamily:"monospace",letterSpacing:1}}>{item.display_id}</span>]]:[]),["UUID",<span style={{fontFamily:"monospace",fontSize:11,color:"var(--faint)"}}>{item.id}</span>]].map(([l,v])=>(
           <div className="dt-row" key={l}><span className="dt-lbl">{l}</span><span>{v}</span></div>
         ))}
       </div>

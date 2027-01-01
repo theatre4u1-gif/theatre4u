@@ -5,13 +5,15 @@ import { SB } from "./supabase.js";
 import { getCat } from "../lib/verticals.js";
 import { itemCat } from "./inventory.js";
 import { BINTROVE_PLANS_DEF } from "./plans.js";
+import { GarageBinCard } from "./bintrove-garage-bin.jsx";
 
 const TEAL = "#0F6E6B", TEAL_D = "#0A5450", GOLD = "#D3A13C", INK = "#163230", CREAM = "#FBF4E6", LINE = "#e7e2d7", MUT = "#5d706d";
 
-export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
+export function BinTroveHome({ items = [], org, goInventory, openAdd, openAddBin, openPhoto }) {
   const add = openAdd || goInventory;
   const [bins, setBins] = useState(null);
   const orgId = org?.id;
+  const guest = !!org?._isMember; // this home is shared with them; they don't own it
   const firstName = (org?.director_name || "").trim().split(" ")[0] || "";
   const plan = (org?.home_plan) || "free";
   const planDef = BINTROVE_PLANS_DEF[plan] || BINTROVE_PLANS_DEF.free;
@@ -85,7 +87,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
       {/* Hero */}
       <div style={{ background: "linear-gradient(135deg," + TEAL + "," + TEAL_D + ")", borderRadius: 18, padding: "26px 24px", color: "#fff", marginBottom: 18 }}>
         <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: .4, color: "#bfe3dd" }}>🏠 BINTROVE</div>
-        <h1 style={{ fontSize: "clamp(22px,4vw,30px)", margin: "6px 0 4px" }}>{firstName ? "Welcome back, " + firstName + "." : "Welcome to BinTrove."}</h1>
+        <h1 style={{ fontSize: "clamp(22px,4vw,30px)", margin: "6px 0 4px" }}>{guest ? org.name : firstName ? "Welcome back, " + firstName + "." : "Welcome to BinTrove."}</h1>
         <p style={{ margin: 0, color: "#d6ece8", fontSize: 15 }}>Find what's in every bin — without opening a single one.</p>
         <button onClick={() => goInventory && goInventory()} style={{ marginTop: 16, background: GOLD, color: INK, border: "none", padding: "11px 20px", borderRadius: 11, fontWeight: 800, cursor: "pointer" }}>Find something →</button>
       </div>
@@ -98,7 +100,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
           <div style={{ fontSize: 13.5, color: MUT, marginBottom: 14 }}>Takes about two minutes. You'll never have to dig through a bin again.</div>
 
           {[
-            { done: step1, n: 1, title: "Add your first item", body: "Snap a photo — BinTrove reads what's in it for you.", cta: "📸 Add an item", onClick: () => add && add(), optional: false },
+            { done: step1, n: 1, title: "Take a photo of what's in one bin", body: "BinTrove lists what it sees. You check the list and name the bin.", cta: "📸 Take a photo", onClick: () => (openPhoto || add)?.(), optional: false },
             { done: step2, n: 2, title: "Add a couple more", body: "A handful of items is all it takes to start finding things by search.", cta: "➕ Add another", onClick: () => add && add(), optional: false },
             { done: labelDone, n: 3, title: "Print a QR label", body: "Optional — stick a label on a bin to scan it open later. No printer? Skip this.", cta: "🏷️ Print labels", onClick: () => { markLabel(); goInventory && goInventory(); }, optional: true, skip: markLabel },
           ].map((s) => (
@@ -134,22 +136,25 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
         </div>
       )}
 
+      {/* Quick actions */}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
+        {action("Add an item", "📸", () => add && add())}
+        {action("Add a bin", "➕", () => (openAddBin || add)?.())}
+        {action("Browse my bins", "🔎", () => goInventory && goInventory())}
+      </div>
+
+      <GarageBinCard orgId={orgId} itemCount={itemCount} guest={guest} />
+
       {/* Stats */}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
         {stat(bins == null ? "…" : bins, "Bins", "📦", binsSub)}
         {stat(itemCount, "Items", "🏷️", itemsSub)}
-        {stat((items || []).filter(i => i && i.image).length, "With photos", "📷")}
+        {stat((items || []).filter(i => i && (i.img || i.images?.length)).length, "With photos", "📷")}
       </div>
 
-      {/* Quick actions */}
-      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: itemCount > 0 ? 12 : 22 }}>
-        {action("Add an item", "📸", () => add && add())}
-        {action("Add a bin", "➕", () => add && add())}
-        {action("Browse my bins", "🔎", () => goInventory && goInventory())}
-      </div>
-
-      {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show. */}
-      {itemCount > 0 && (
+      {/* Share whole inventory — read-only link; the viral hook. Only once there's something to show.
+          Making a public link is the owner's call, so people a home is shared with don't see it. */}
+      {itemCount > 0 && !guest && (
         <div style={{ marginBottom: 22 }}>
           <button onClick={shareInventory} disabled={sharing} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: "#fff", border: "1.5px solid " + TEAL, color: TEAL, borderRadius: 11, padding: "9px 16px", fontWeight: 700, fontSize: 13.5, cursor: "pointer" }}>
             {sharing ? "Preparing…" : "🔗 Share my inventory"}
@@ -166,7 +171,7 @@ export function BinTroveHome({ items = [], org, goInventory, openAdd }) {
           <div style={{ color: MUT, fontSize: 15, lineHeight: 1.5 }}>
             Nothing here yet. Create your first bin, snap a photo of what's inside, and stick on a QR label — then you'll be able to find anything in seconds.
             <div style={{ marginTop: 12 }}>
-              <button onClick={() => add && add()} style={{ background: TEAL, color: "#fff", border: "none", padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>📸 Add your first item →</button>
+              <button onClick={() => (openPhoto || add)?.()} style={{ background: TEAL, color: "#fff", border: "none", padding: "10px 18px", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}>📸 Add your first item →</button>
             </div>
           </div>
         ) : (

@@ -23,7 +23,7 @@ describe("New Year sale", () => {
     expect(url.searchParams.get("prefilled_promo_code")).toBe("NEWYEAR20");
     expect(url.searchParams.get("client_reference_id")).toBe("org_1");
     expect(url.searchParams.get("prefilled_email")).toBe("a+b@c.org");
-    expect(withSaleCode(BINTROVE_LINKS.home, null)).toBe(BINTROVE_LINKS.home);
+    expect(withSaleCode(BINTROVE_LINKS.home.annual, null)).toBe(BINTROVE_LINKS.home.annual);
     expect(withSaleCode("#", sale)).toBe("#");
     expect(withSaleCode(undefined, sale)).toBeUndefined();
   });

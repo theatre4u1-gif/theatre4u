@@ -1,7 +1,9 @@
 // INVENTORY PAGE — extracted from App.jsx (modularization).
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { APP_HOST, IS_BINTROVE, SUPABASE_URL } from "./config.js";
-import { SB } from "./supabase.js";
+import { SB, callEdgeFn } from "./supabase.js";
+import { loadAll } from "./load-all.js";
 import { Modal, HeroImg, CatCard, CatThumb } from "./ui.jsx";
 import { Ic } from "./icons.jsx";
 import { EM } from "./messages.js";
@@ -13,16 +15,19 @@ import { IS_NATIVE_APP, printHtml, shareLabelsAsImage } from "./native.js";
 import { BG, usp } from "../lib/backgrounds.js";
 import { getExchangeName, getVertical, getCatGfx, getCats, getTerm } from "../lib/verticals.js";
 import { CSVImport } from "./marketplace.jsx";
-import { ItemForm, ItemDetail, uploadPhoto } from "./items.jsx";
-import { recallBin, pickDefaultBin, rememberBin, capMessage } from "./bin-link.js";
+import { ItemForm, ItemDetail, uploadPhoto, photoProblemText, logScanFailure } from "./items.jsx";
+import { recallBin, pickDefaultBin, rememberBin, capMessage, binsChanged } from "./bin-link.js";
 import { notYoursMessage } from "./bintrove-scan.js";
 import { BulkPhotoAdd } from "./bulk-photo-add.jsx";
 import { LocationsPanel } from "./locations.jsx";
 import { ExternalLoans } from "./external-loans.jsx";
 import { RentalsPage } from "./rentals.jsx";
 import { UpgradePrompt } from "./billing.jsx";
+import { BINTROVE_PLANS_DEF } from "./plans.js";
+import { FirstPhotoStart, BinAsk, bigButton } from "./bintrove-first-photo.jsx";
+import { noteStep, quiet, setQuiet } from "./bintrove-first-steps.js";
 
-export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, openScanSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null}){
+export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, memberRole="director",plan="free",headerNote=null,schoolName=null,org=null, deepLinkLocationId=null, onDeepLinkConsumed=null, deepLinkCategory=null, onDeepLinkCategoryConsumed=null, enableLoans=false, onImported=null, onItemSync=null, openAddSignal=0, deepLinkItemId=null, onDeepLinkItemConsumed=null, onUpgrade=null, onOtherHome=null, onRemoved=null, onItemsPatched=null, openBinSignal=0, onSignalsUsed=null, openPhotoSignal=0, onLookAround=null}){
     const[upgradeReason,setUpgradeReason]=useState(null);
   // Well-timed free→paid nudge: shows once a free user has added enough items to have felt
   // the value (the activation milestone), but before the hard cap. Dismissible per session so
@@ -69,11 +74,37 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const [scanHold,setScanHold]=useState("");
   useEffect(()=>{ if(!scanHold) return; const t=setTimeout(()=>setScanHold(""),6000); return()=>clearTimeout(t); },[scanHold]);
   const scanBlockedByForm=()=>{
-    if(!IS_BINTROVE || !(modal==="a"||modal==="e"||showBatch||showBulk||showImport)) return false;
+    if(!IS_BINTROVE || !(modal==="a"||modal==="e"||showBatch||showBulk||showImport||firstPhoto||binPhoto||binAsk)) return false;
     setScanHold("Save or close this form first, then scan the label again.");
     return true;
   };
   const closeDetails=()=>setModal(m=>m==="d"?null:m);
+
+  // BinTrove: on a phone the list starts below the banner and buttons, so a new household couldn't
+  // tell that a save or a search had worked. Say what was saved, and bring the result into view.
+  const [savedMsg,setSavedMsg]=useState(null);  // {text}; a new object each time, so saving the same thing twice shows twice
+  const savedRef=useRef(null), searchRef=useRef(null);
+  const [naming,setNaming]=useState(false); // typing a bin name in that message: it must not fade away meanwhile
+  const showSaved=(count,name,bin,ids=[],mixed=false)=>{
+    if(!IS_BINTROVE || !count) return;
+    noteStep(SB,userId,"items_saved");
+    const what=count===1&&name?`"${name}"`:`${count} item${count!==1?"s":""}`;
+    setSavedMsg({text:mixed?`Saved ${what} in more than one place.`:bin?`Saved ${what} in ${bin}.`:`Saved ${what}. ${count===1?"It isn't":"They aren't"} in a bin yet.`,ids,noBin:!bin&&!mixed,what});
+    // A search or filter left on would hide what was just added.
+    setSrch(""); setCatF("all"); setCondF("all"); setAvailF("all"); setTagF(new Set()); setNoBinF(false);
+    if(locFilter!=="all"&&(mixed||bin!==locFilterName?.name)){ setLocFilter("all"); setLocFilterName(null); }
+  };
+  useEffect(()=>{
+    if(!savedMsg) return;
+    const show=setTimeout(()=>savedRef.current?.scrollIntoView({behavior:"smooth",block:selectMode?"center":"start"}),50);
+    return()=>clearTimeout(show);
+  },[savedMsg]);
+  useEffect(()=>{
+    if(!savedMsg||naming) return;
+    const hide=setTimeout(()=>setSavedMsg(null),savedMsg.ids?.length?30000:12000); // longer when there is something to undo
+    return()=>clearTimeout(hide);
+  },[savedMsg,naming]);
+  useEffect(()=>setNaming(false),[savedMsg]);
 
   // ── Storage location deep link — filter items when QR scanned ────────────────
   const [locFilter,     setLocFilter]     = useState(deepLinkLocationId || "all");
@@ -86,7 +117,9 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     (async()=>{
       try {
         const {data,error} = await SB.from("storage_locations")
-          .select("name,code,description").eq("id", deepLinkLocationId).single();
+          .select(IS_BINTROVE?"name,code,description,org_id":"name,code,description").eq("id", deepLinkLocationId).single();
+        // The bin is in another home this person can open (their own, or one shared with them).
+        if (IS_BINTROVE && data?.org_id && data.org_id!==userId && onOtherHome) { onOtherHome(data.org_id, {kind:"bin",id:deepLinkLocationId}); return; }
         if (data) setLocFilterName(data);
         if (IS_BINTROVE && data) {
           // The scan asks for everything in this bin, so filters left on from last time come off.
@@ -115,6 +148,8 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const viewKey="t4u_view_"+(org?.id||userId||"x");
   const sortKey="t4u_sort_"+(org?.id||userId||"x");
   const[search,setSrch]=useState("");
+  const searching=!!search.trim();
+  useEffect(()=>{ if(IS_BINTROVE && searching && window.innerWidth<=700) searchRef.current?.scrollIntoView({behavior:"smooth",block:"start"}); },[searching]);
   // Category filter remembers the last choice per program (sticky). A costume
   // director who selects "Costumes" stays on it across visits.
   const[catF,setCatF]=useState(()=>{try{return localStorage.getItem(catKey)||"all"}catch{return "all"}});
@@ -139,21 +174,48 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   };
   const deptList=((org?.verticals_enabled)||[]).filter(Boolean);
   const[hoverImg,setHoverImg]=useState(null); // full-size photo shown on card hover
+  const[noBinF,setNoBinF]=useState(false); // BinTrove: show only what isn't in a bin
   const[tagF,setTagF]=useState(()=>new Set()); // active tag filters (item must have ALL selected)
   const toggleTag=(t)=>setTagF(prev=>{const n=new Set(prev);n.has(t)?n.delete(t):n.add(t);return n;});
   const[showF,setShowF]=useState(false);
+  const[moreTools,setMoreTools]=useState(false);
+  // Anything already in use (the table view, a filter, a different order) keeps its button in sight.
+  const simple=IS_BINTROVE&&items.length<5&&!moreTools&&view!=="table"&&!showF&&catF==="all"&&condF==="all"&&availF==="all"&&sortBy==="newest";
   const[modal,setModal]=useState(null);const[active,setActive]=useState(null);
   // BinTrove "fill this bin": the bin new items go into, and a key that remounts a fresh form
   // after "Add & next item in this bin". Cleared whenever the Add form closes.
   const[fillBin,setFillBin]=useState(null);
   const[formKey,setFormKey]=useState(0);
   const[fillMsg,setFillMsg]=useState("");
-  useEffect(()=>{ if(modal!=="a"){ setFillBin(null); setFillMsg(""); } },[modal]);
+  const addedRef=useRef({count:0,name:"",bin:"",ids:[]}); // what this visit to the Add form saved, shown once it closes
+  useEffect(()=>{
+    if(modal==="a") return;
+    setFillBin(null); setFillMsg("");
+    const {count,name,bin,ids,mixed}=addedRef.current;
+    addedRef.current={count:0,name:"",bin:"",ids:[]};
+    showSaved(count,name,bin,ids,mixed);
+    if(typing.current){ typing.current=false; if(!count) noteStep(SB,userId,"form_closed"); }
+  },[modal]);
+  const noteAdded=(form,row)=>{ const was=addedRef.current, bin=form.location_id?form.location:""; addedRef.current={count:was.count+1,name:(form.name||"").trim(),bin,mixed:!!was.mixed||(was.count>0&&was.bin!==bin),ids:[...was.ids,row?.id].filter(Boolean)}; };
   const presetBinId = IS_BINTROVE ? (fillBin || (locFilter!=="all" ? locFilter : null)) : null;
   const[tagsOpen,setTagsOpen]=useState(false); // collapse the tag filter cloud by default
   // Mobile home "Add an item" button: when the signal bumps, open the Add form.
-  useEffect(()=>{ if(openAddSignal>0 && canAdd){ setActive(null); setModal("a"); } },[openAddSignal]);
-  useEffect(()=>{ if(openScanSignal>0 && canAdd){ if(scanEnabled) setShowBatch(true); else { setActive(null); setModal("a"); } } },[openScanSignal]);
+  useEffect(()=>{ if(openAddSignal>0 && canAdd){ setActive(null); setModal("a"); onSignalsUsed?.(); } },[openAddSignal]);
+  // BinTrove's one-button first screen (and the reminder's link). With the scan turned off, it's the Add form.
+  const[firstPhoto,setFirstPhoto]=useState(false);
+  const typing=useRef(false); // the Add form was opened from there, so closing it empty-handed is worth knowing
+  useEffect(()=>{ if(!(openPhotoSignal>0) || !canAdd) return; onSignalsUsed?.(); if(scanEnabled){ setFirstPhoto(true); if(!items.length) noteStep(SB,userId,"first_screen_shown"); } else { setQuiet("first",userId); setActive(null); setModal("a"); } },[openPhotoSignal]);
+  const leaveFirst=()=>{ setQuiet("first",userId); setFirstPhoto(false); };
+  const typeInstead=()=>{ noteStep(SB,userId,"type_instead"); typing.current=true; leaveFirst(); setActive(null); setModal("a"); };
+  const[binAsk,setBinAsk]=useState(null);     // the bin just made
+  const[binPhoto,setBinPhoto]=useState(null); // {bin,file}: its photo, on the way to the list
+  const binMade=bin=>{
+    noteStep(SB,userId,"bin_made");
+    if(!scanEnabled || !canAdd || quiet("bin",userId) || items.length>=(BINTROVE_PLANS_DEF[org?.home_plan||"free"]?.maxItems??Infinity)) return;
+    setBinAsk(bin);
+  };
+  const[addBin,setAddBin]=useState(false); // BinTrove's "Add a bin": opens the bins list with its form
+  useEffect(()=>{ if(openBinSignal>0 && canAdd){ setView("locations"); setAddBin(true); onSignalsUsed?.(); } },[openBinSignal]);
   // Scanned item QR → open that item's detail in-app (match by display_id or id).
   const [scanMsg,setScanMsg]=useState("");
   useEffect(()=>{
@@ -167,7 +229,8 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
       closeDetails();
       (async()=>{
         const {data,error}=await SB.from("items").select("*").eq("id",deepLinkItemId).maybeSingle();
-        if(data){ setActive(data); setModal("d"); setScanMsg(""); }
+        if(data && data.org_id && data.org_id!==userId && onOtherHome) onOtherHome(data.org_id,{kind:"item",id:deepLinkItemId});
+        else if(data){ setActive(data); setModal("d"); setScanMsg(""); }
         else setScanMsg(error?"Couldn't open that item. Check your connection and scan it again.":notYoursMessage("item"));
       })();
     }
@@ -205,52 +268,6 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const[autoCatRunning, setAutoCatRunning] = useState(false);
   const[autoCatMsg,     setAutoCatMsg]     = useState("");
 
-  // Auto-categorize selected items using Claude AI
-  const autoCategorizeSel = async () => {
-    if (selected.size === 0) return;
-    setAutoCatRunning(true);
-    setAutoCatMsg("Analyzing items…");
-    const ids = [...selected];
-    const toProcess = rows.filter(i => ids.includes(i.id));
-    let updated = 0, failed = 0;
-
-    for (const item of toProcess) {
-      try {
-        const vCatIds = getCats(vVertical).map(c=>c.id);
-        const prompt = "You are categorizing " + vCfg.label + " program inventory items. "
-          + "Given the item name and notes, return ONLY the single best category ID from this list: "
-          + vCatIds.join(", ") + ". "
-          + "Return only the category ID, nothing else. "
-          + "Item name: " + item.name + ". "
-          + (item.notes ? "Notes: " + item.notes + "." : "");
-
-        const res = await fetch("https://ldmmphwivnnboyhlxipl.supabase.co/functions/v1/ai-help", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: prompt, context: "categorize" }),
-        });
-        const json = await res.json();
-        const raw  = (json.reply || json.response || json.content || "").trim().toLowerCase();
-        const VALID = getCats(vVertical).map(c=>c.id);
-        const cat   = VALID.find(c => raw.includes(c));
-        if (cat && cat !== item.category) {
-          const { error } = await SB.from("items").update({ category: cat }).eq("id", item.id);
-          if (!error) { onEdit({ ...item, category: cat }); setRows(prev=>prev.map(r=>r.id===item.id?{...r,category:cat}:r)); updated++; }
-          else failed++;
-        } else {
-          updated++; // already correct or no change needed
-        }
-        setAutoCatMsg("Analyzing… " + (updated + failed) + "/" + toProcess.length);
-      } catch(e) { failed++; }
-    }
-
-    setAutoCatMsg("✅ Done — " + updated + " item" + (updated!==1?"s":"") + " categorized"
-      + (failed > 0 ? ", " + failed + " failed" : ""));
-    setAutoCatRunning(false);
-    setSelected(new Set());
-    setTimeout(() => setAutoCatMsg(""), 4000);
-  };
-
   const toggleSelect = (id) => setSelected(prev => {
     const n = new Set(prev);
     n.has(id) ? n.delete(id) : n.add(id);
@@ -259,8 +276,120 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const selectAll  = () => setSelected(new Set(rows.map(i=>i.id)));
   const clearSelect = () => { setSelected(new Set()); };
 
+  // ── BinTrove: remove or file several things at once ──
+  const itemsWord = n => n + " item" + (n!==1?"s":"");
+  const inChunks = ids => Array.from({length:Math.ceil(ids.length/100)},(_,i)=>ids.slice(i*100,i*100+100)); // keeps web addresses short
+  const [homeBins,setHomeBins]=useState([]);
+  const [binsKnown,setBinsKnown]=useState(false); // so "you have no bins" is never said before they've loaded
+  const [busy,setBusy]=useState(false);
+  const [confirmMany,setConfirmMany]=useState(null); // ids waiting for "Delete"
+  const askingBin=IS_BINTROVE&&(!!savedMsg?.noBin||selectMode);
+  useEffect(()=>{
+    if(!askingBin||!userId) return;
+    let live=true;
+    SB.from("storage_locations").select("id,name,code").eq("org_id",userId).order("name").then(({data})=>{ if(live&&data){ setHomeBins(data); setBinsKnown(true); } });
+    return ()=>{ live=false; };
+  },[askingBin,userId]);
+  // Returns the ids the database says it removed, so the page never claims more than happened.
+  const removeItems = async (ids) => {
+    setBusy(true);
+    const gone=[];
+    for(const part of inChunks(ids)){
+      const {data,error}=await SB.from("items").delete().in("id",part).eq("org_id",userId).select("id");
+      if(error) break;
+      gone.push(...(data||[]).map(r=>r.id));
+    }
+    setBusy(false);
+    if(gone.length){ onRemoved?.(gone); setSelected(new Set()); refetch(); }
+    return gone;
+  };
+  const undoSaved = async () => {
+    const ids=savedMsg.ids, gone=await removeItems(ids);
+    if(gone.length===ids.length) setSavedMsg({text:"Undone. "+itemsWord(gone.length)+" removed."});
+    else { setSavedMsg(m=>m&&({...m,ids:ids.filter(id=>!gone.includes(id))})); alert(gone.length?"Only "+gone.length+" of "+ids.length+" were removed. Please try again.":"Couldn't undo that. Please try again."); }
+  };
+  const deleteSelected = async () => {
+    const ids=confirmMany, gone=await removeItems(ids);
+    setConfirmMany(null);
+    if(gone.length) setSavedMsg({text:itemsWord(gone.length)+" deleted."});
+    if(gone.length===ids.length) setSelectMode(false);
+    else alert(gone.length?(ids.length-gone.length)+" couldn't be deleted. Please try again.":"Nothing was deleted. Please try again.");
+  };
+  // A bin needs its id as well as its name: scanning the bin's label looks things up by id.
+  const makeBin = async (name) => {
+    setBusy(true);
+    const {data,error}=await SB.from("storage_locations").insert({org_id:userId,vertical:vVertical,name}).select("id,name,code").single();
+    setBusy(false);
+    if(error||!data){ alert(capMessage(error?.message)||"Couldn't make that bin. Please try again."); return null; }
+    setHomeBins(p=>[...p,data]); binsChanged(); rememberBin(userId,data.id);
+    return data;
+  };
+  const putInBin = async (ids, binOrId) => { // a bin just made isn't in homeBins yet, so it can be passed whole
+    const bin=binOrId?.id?binOrId:homeBins.find(b=>String(b.id)===String(binOrId)); if(!bin||!ids.length) return false;
+    setBusy(true);
+    const put={location_id:bin.id,location:bin.name||""}, done=[];
+    for(const part of inChunks(ids)){
+      const {data,error}=await SB.from("items").update(put).in("id",part).eq("org_id",userId).select("id");
+      if(error) break;
+      done.push(...(data||[]).map(r=>r.id));
+    }
+    setBusy(false);
+    if(done.length){ onItemsPatched?.(done,put); refetch(); }
+    if(done.length<ids.length) alert(done.length?"Only "+done.length+" of "+ids.length+" were moved. Please try again.":"Couldn't move those. Please try again.");
+    return done.length===ids.length&&bin;
+  };
+
+  // Auto-categorize: fills in items that have no category or are in "Other". Anything already in a real
+  // category is left alone, and the save checks that again in case someone picked one in the meantime.
+  // Each department's items are sorted with that department's own categories. A department that renamed
+  // "Other" is using it as a real category, so there only items with no category at all are sorted.
+  const deptOf = i => IS_BINTROVE ? vVertical : (i.vertical||vVertical);
+  const otherIsReal = dept => !!org?.category_labels?.[dept+":other"];
+  const noCategory = i => !i.category || (i.category==="other"&&!otherIsReal(deptOf(i)));
+  const autoCategorizeSel = async () => {
+    const picked=rows.filter(i=>selected.has(i.id)), todo=picked.filter(noCategory), kept=picked.length-todo.length, hidden=selected.size-picked.length;
+    const say=text=>{ if(IS_BINTROVE) setSavedMsg({text}); else { setAutoCatMsg("✅ "+text); setTimeout(()=>setAutoCatMsg(""),8000); } };
+    const leftAlone=(kept?" "+(kept===1?"1 already had a category, so it was":kept+" already had a category, so they were")+" left alone.":"")
+      +(hidden?" "+hidden+" you picked "+(hidden===1?"isn’t":"aren’t")+" in this list, so "+(hidden===1?"it was":"they were")+" skipped.":"");
+    if(!todo.length) return say("Nothing to sort."+leftAlone);
+    setAutoCatRunning(true); setAutoCatMsg("");
+    const moved=[], sorry="Couldn't sort those right now. Please try again.", unsaved="Some couldn't be saved. Please try again."; let problem="", taken=0;
+    try {
+      const token=(await SB.auth.getSession()).data?.session?.access_token;
+      for(const dept of new Set(todo.map(deptOf))){
+        const categories=getCatsMerged(dept).map(c=>({id:c.id,label:c.label}));
+        for(const part of inChunks(todo.filter(i=>deptOf(i)===dept).map(i=>i.id))){
+          const r=await callEdgeFn("sort-items",{org_id:userId,ids:part,vertical:dept,categories},token);
+          if(!r?.categories){ problem=r?.message||sorry; break; }
+          const real=otherIsReal(dept)||!!r.other_renamed, byCat={};
+          for(const id of part){ const c=r.categories[id]; if(categories.some(x=>x.id===c)&&(c!=="other"||real)) (byCat[c]=byCat[c]||[]).push(id); }
+          for(const [category,list] of Object.entries(byCat)){
+            // Two plain saves: some database versions refuse one save that says "none or Other".
+            const save=()=>SB.from("items").update({category}).in("id",list).eq("org_id",userId);
+            const tries=[await save().in("category",real?[""]:["other",""]).select("id"), await save().is("category",null).select("id")];
+            const done=tries.flatMap(t=>(t.data||[]).map(x=>x.id));
+            if(done.length){ moved.push(...done); onItemsPatched?.(done,{category}); }
+            if(tries.some(t=>t.error)) problem=unsaved; else taken+=list.length-done.length;
+          }
+        }
+        if(problem) break;
+      }
+    } catch(e) { problem=sorry; }
+    setAutoCatRunning(false);
+    if(moved.length||taken) refetch();
+    if(problem) return alert((moved.length?itemsWord(moved.length)+" sorted. ":"")+problem);
+    const stay=todo.length-moved.length;
+    setSelected(new Set()); if(IS_BINTROVE) setSelectMode(false);
+    say((moved.length?itemsWord(moved.length)+" sorted into categories.":"Nothing new to sort.")+(stay?" "+stay+" stayed as "+(stay===1?"it was":"they were")+".":"")+leftAlone);
+  };
+
   const applyBulkEdit = async () => {
     if (!bulkField || !bulkValue || selected.size === 0) return;
+    if (IS_BINTROVE && bulkField === "location") {
+      const n = selected.size, bin = await putInBin([...selected], bulkValue);
+      if (bin) { setSelected(new Set()); setBulkField(""); setBulkValue(""); setSelectMode(false); setSavedMsg({ text: itemsWord(n) + " now in " + bin.name + "." }); }
+      return;
+    }
     setBulkSaving(true);
     setBulkMsg("");
     const ids = [...selected];
@@ -312,12 +441,13 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     if(mktF!=="all") q=q.eq("mkt",mktF);
     if(tagF.size) q=q.contains("tags",[...tagF]);
     if(locFilter!=="all") q=q.eq("location_id",locFilter);
+    if(noBinF) q=q.is("location_id",null);
     if(sortBy==="name") q=q.order("name",{ascending:true});
     else if(sortBy==="location") q=q.order("location",{ascending:true,nullsFirst:false}).order("item_number",{ascending:true,nullsFirst:false});
     else if(sortBy==="number") q=q.order("item_number",{ascending:true,nullsFirst:false}).order("display_id",{ascending:true});
     else if(sortBy==="department") q=q.order("vertical",{ascending:true,nullsFirst:false}).order("added",{ascending:false});
     else q=q.order("added",{ascending:false});
-    return q;
+    return q.order("id"); // settles ties (imports share one time), so Load more never repeats or skips an item
   };
   useEffect(()=>{
     if(!userId) return;
@@ -331,7 +461,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     })();
     return ()=>{alive=false;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,sortBy,reloadKey,deptF,vVertical,multiV]);
+  },[userId,dsearch,catF,condF,availF,mktF,tagF,locFilter,noBinF,sortBy,reloadKey,deptF,vVertical,multiV]);
   const loadMore=async()=>{
     if(loadingMore) return; setLoadingMore(true);
     const {data,error}=await buildQuery(false).range(rows.length,rows.length+PAGE-1);
@@ -339,18 +469,23 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     setLoadingMore(false);
   };
   const hasMore=rows.length<total;
-  const anyFilter=!!qstr||catF!=="all"||condF!=="all"||availF!=="all"||mktF!=="all"||tagF.size>0||locFilter!=="all";
+  const anyFilter=!!qstr||catF!=="all"||condF!=="all"||availF!=="all"||mktF!=="all"||tagF.size>0||locFilter!=="all"||noBinF;
   const refetch=()=>setReloadKey(k=>k+1);
+  const unfiled=IS_BINTROVE?items.filter(i=>!i.location_id).length:0; // things you can't find by bin
+  useEffect(()=>{ if(noBinF&&!unfiled) setNoBinF(false); },[noBinF,unfiled]);
   const openD=item=>{setActive(item);setModal("d")};
   const openE=item=>{setActive(item);setModal("e")};
   const del=async(id)=>{ await onDelete(id); setRows(prev=>prev.filter(r=>r.id!==id)); setTotal(t=>Math.max(0,t-1)); };
   const handleSave=async form=>{
     if(active&&modal==="e"){
-      await onEdit({...active,...form,id:active.id});
+      const saved=await onEdit({...active,...form,id:active.id});
+      if(!saved) return; // save failed: the error was shown; keep the form and what was typed
       setRows(prev=>prev.map(r=>r.id===active.id?{...r,...form,id:active.id}:r));
     } else {
-      await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status: submitsForReview?"pending":"approved"});
+      const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status: submitsForReview?"pending":"approved"});
+      if(!saved) return; // save failed: the error was shown; keep the form and what was typed
       refetch();
+      noteAdded(form,saved);
       if(submitsForReview){
         setPendingMsg("📨 Sent to your Program Director for approval. It will appear in the catalog once approved.");
         setTimeout(()=>setPendingMsg(""),7000);
@@ -370,6 +505,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status:"approved"});
     if(!saved) return; // save failed: the error was shown; keep the form and what was typed
     refetch();
+    noteAdded(form,saved);
     setFillBin(form.location_id||null);
     setFillMsg("Added “"+(form.name||"item")+"”. Next item for this bin:");
     setFormKey(k=>k+1);
@@ -548,7 +684,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     {/* Activation-milestone upgrade nudge — fires once a free user crosses 10 items (they've
         clearly activated) but before the near/at-limit banners take over. Dismissible for the
         session. This is the main free→paid prompt for BinTrove, which has no /25 banner. */}
-    {plan==="free" && items.length>=10 && !nearLimit && !atLimit && !nudgeDismissed && (
+    {plan==="free" && !(IS_BINTROVE&&org?._isMember) && items.length>=10 && !nearLimit && !atLimit && !nudgeDismissed && (
       <div style={{background:IS_BINTROVE?"rgba(15,110,107,.09)":"rgba(212,168,67,.1)",border:"1px solid "+(IS_BINTROVE?"rgba(15,110,107,.28)":"rgba(212,168,67,.25)"),borderRadius:10,padding:"12px 14px",marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>
         <span style={{fontSize:13.5,color:IS_BINTROVE?"#0F6E6B":"var(--gold)",fontWeight:600,lineHeight:1.45}}>
           {IS_BINTROVE
@@ -564,7 +700,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
     <div style={{position:"relative"}}>
       <HeroImg vertical={vVertical!=="theatre"?vVertical:null} photoId={BG.inventory} w={1400} h={900} className="page-bg-img"/>
       <div style={{padding:"clamp(14px,4vw,32px) clamp(12px,4vw,36px) 0"}}>
-        <div className="hero-wrap" style={{height:240}}>
+        <div className={"hero-wrap"+(IS_BINTROVE&&(items.length>0||searching)?" bt-hero-small":"")} style={{height:240}}>
           <HeroImg vertical={vVertical!=="theatre"?vVertical:null} photoId={BG.inventory} w={1100} h={300} alt="" loading="lazy"/>
           <div className="hero-fade"/>
           <div className="hero-body">
@@ -582,22 +718,23 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             <button onClick={()=>setScanMsg("")} style={{background:"none",border:"none",color:"inherit",cursor:"pointer",fontSize:16,lineHeight:1,padding:"0 4px"}}>×</button>
           </div>
         )}
-        <div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:14,alignItems:"center"}}>
+        {/* BinTrove: with only a few things to look at, show search, Items/Bins and Add. The rest is one tap away. */}
+        <div ref={searchRef} style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:14,alignItems:"center",scrollMarginTop:10}}>
           <div className="srch">{Ic.search}<input aria-label="Search inventory" value={search} onChange={e=>setSrch(e.target.value)} placeholder="Search items, tags, location…"/></div>
-          <button className="ico-btn" aria-label="Filters" style={showF?{borderColor:"var(--gold)",color:"var(--cog)"}:{}} onClick={()=>setShowF(!showF)}>{Ic.filter}</button>
-          <div className="vtog"><button className={view==="grid"?"on":""} onClick={()=>setView("grid")}>Grid</button><button className={view==="table"?"on":""} onClick={()=>setView("table")}>Table</button><button className={view==="locations"?"on":""} onClick={()=>setView("locations")}>📦 {IS_BINTROVE?"Bins":"Locations"}</button></div>
+          {!simple&&<button className="ico-btn" aria-label="Filters" style={showF?{borderColor:"var(--gold)",color:"var(--cog)"}:{}} onClick={()=>setShowF(!showF)}>{Ic.filter}</button>}
+          <div className="vtog"><button className={view==="grid"?"on":""} onClick={()=>setView("grid")}>{simple?"Items":"Grid"}</button>{!simple&&<button className={view==="table"?"on":""} onClick={()=>setView("table")}>Table</button>}<button className={view==="locations"?"on":""} onClick={()=>setView("locations")}>📦 {IS_BINTROVE?"Bins":"Locations"}</button></div>
           {multiV&&view!=="locations"&&<select value={deptF} onChange={e=>setDeptF(e.target.value)} title="Filter by department" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
             <option value="all">All departments</option>
             {deptList.map(v=><option key={v} value={v}>{vIconOf(v)} {vLabelOf(v)}</option>)}
           </select>}
-          {view!=="locations"&&<select value={sortBy} onChange={e=>setSortBy(e.target.value)} title="Sort items" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
+          {!simple&&view!=="locations"&&<select value={sortBy} onChange={e=>setSortBy(e.target.value)} title="Sort items" style={{padding:"6px 11px",borderRadius:7,border:"1.5px solid var(--border)",background:"transparent",fontSize:13,fontFamily:"inherit",color:"var(--muted)",cursor:"pointer"}}>
             <option value="newest">Sort: Newest</option>
             <option value="number">Sort: Item #</option>
             <option value="name">Sort: Name</option>
             <option value="location">Sort: Location</option>
             {multiV&&<option value="department">Sort: Department</option>}
           </select>}
-          {canEdit&&<button
+          {canEdit&&(!simple||selectMode)&&<button
             onClick={()=>{ setSelectMode(m=>!m); setSelected(new Set()); setBulkField(""); setBulkValue(""); setBulkMsg(""); }}
             style={{padding:"6px 13px",borderRadius:7,border:"1.5px solid",fontSize:13,fontWeight:700,
               cursor:"pointer",fontFamily:"inherit",transition:"all .15s",
@@ -607,11 +744,12 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             {selectMode ? ("✓ Selecting "+(selected.size>0?"("+selected.size+")":"")) : "☐ Select"}
           </button>}
           <div style={{marginLeft:"auto",display:"flex",gap:7}}>
-            <button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={printingQR}
+            {simple&&items.length>0&&<button data-testid="bt-more-tools" className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} onClick={()=>setMoreTools(true)}>More</button>}
+            {!simple&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={printingQR}
               onClick={printQRFiltered} title="Print QR labels for visible items">
               {printingQR ? "Generating…" : ("🖨 Print QR" + (rows.length ? " ("+rows.length+")" : ""))}
-            </button>
-            {IS_BINTROVE&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={exportingPDF}
+            </button>}
+            {IS_BINTROVE&&!simple&&<button className="btn btn-o" style={{fontSize:12,padding:"6px 12px"}} disabled={exportingPDF}
               onClick={exportInventoryPDF} title="Export a home-inventory PDF (for insurance, moving, or your records)">
               {exportingPDF ? "Preparing…" : "📄 Export PDF"}
             </button>}
@@ -637,7 +775,9 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         {selectMode&&canEdit&&(
           <div style={{background:"linear-gradient(135deg,rgba(212,168,67,.1),rgba(212,168,67,.04))",
             border:"1px solid rgba(212,168,67,.35)",borderRadius:10,padding:"12px 16px",
-            marginBottom:14,display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+            marginBottom:14,display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",
+            // BinTrove: stays in reach while you scroll down the list picking things
+            ...(IS_BINTROVE?{position:"sticky",top:8,zIndex:30,background:"#fdf6e3",boxShadow:"0 4px 14px rgba(0,0,0,.14)"}:{})}}>
             {/* Selection controls */}
             <div style={{display:"flex",gap:6,alignItems:"center",flexShrink:0}}>
               <button onClick={selectAll}
@@ -658,12 +798,12 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             {/* Auto-categorize — shown when items are selected */}
             {selected.size>0&&(
               <button onClick={autoCategorizeSel} disabled={autoCatRunning}
-                title="Use AI to suggest the best category for each selected item based on its name and description"
+                title="Picks a category for selected items that don't have one yet, from their names and notes"
                 style={{padding:"5px 13px",borderRadius:6,border:"1px solid rgba(212,168,67,.4)",
                   background:"rgba(212,168,67,.1)",color:"var(--goldink)",fontSize:12,fontWeight:700,
                   cursor:autoCatRunning?"not-allowed":"pointer",fontFamily:"inherit",
                   display:"flex",alignItems:"center",gap:5,flexShrink:0}}>
-                {autoCatRunning ? "✨ Analyzing…" : "✨ Auto-categorize"}
+                {autoCatRunning ? "✨ Sorting…" : "✨ Auto-categorize"}
               </button>
             )}
             {autoCatMsg&&<span style={{fontSize:12,fontWeight:700,
@@ -680,7 +820,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                     background:"var(--white)",color:"var(--text)",fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>
                   <option value="">— pick a field —</option>
                   <option value="category">Category</option>
-                  <option value="location">Location</option>
+                  <option value="location">{IS_BINTROVE?"Bin":"Location"}</option>
                   <option value="condition">Condition</option>
                   <option value="avail">Availability</option>
                   {!IS_BINTROVE && <option value="mkt">Exchange Status</option>}
@@ -695,6 +835,11 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                   </select>
                 )}
                 {bulkField==="location"&&(
+                  IS_BINTROVE ? <select data-testid="bt-bulk-bin" value={bulkValue} onChange={e=>setBulkValue(e.target.value)}
+                    style={{padding:"6px 10px",borderRadius:7,border:"1px solid var(--border)",background:"var(--white)",color:"var(--text)",fontSize:13,fontFamily:"inherit",maxWidth:200}}>
+                    <option value="">{homeBins.length?"— pick a bin —":"No bins yet"}</option>
+                    {homeBins.map(b=><option key={b.id} value={b.id}>📦 {b.name}{b.code?" ("+b.code+")":""}</option>)}
+                  </select> :
                   <input value={bulkValue} onChange={e=>setBulkValue(e.target.value)}
                     placeholder="e.g. Storage Bin 4A"
                     style={{padding:"6px 10px",borderRadius:7,border:"1px solid var(--border)",
@@ -727,7 +872,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                 )}
 
                 {bulkField&&bulkValue&&(
-                  <button onClick={applyBulkEdit} disabled={bulkSaving}
+                  <button onClick={applyBulkEdit} disabled={bulkSaving||busy}
                     style={{padding:"6px 16px",borderRadius:7,border:"none",fontFamily:"inherit",
                       fontSize:13,fontWeight:700,cursor:bulkSaving?"not-allowed":"pointer",
                       background:"var(--gold)",color:"#1a0f00"}}>
@@ -737,6 +882,11 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
               </div>
             </>)}
 
+            {IS_BINTROVE&&canDelete&&selected.size>0&&(
+              <button data-testid="bt-delete-selected" onClick={()=>setConfirmMany([...selected])} disabled={busy||bulkSaving} className="btn btn-d btn-sm">
+                <span style={{width:14,height:14,display:"flex"}}>{Ic.trash}</span>Delete {selected.size}
+              </button>
+            )}
             {bulkMsg&&<div style={{fontSize:13,fontWeight:700,
               color:bulkMsg.startsWith("✅")?"#4caf50":"#e53935",
               padding:"4px 10px",borderRadius:6,
@@ -789,7 +939,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             )}
           </div>
         )}
-        {canAdd&&!gsHide&&invView==="items"&&view!=="locations"&&items.length<5&&(
+        {canAdd&&!gsHide&&invView==="items"&&view!=="locations"&&items.length<(IS_BINTROVE?1:5)&&!(IS_BINTROVE&&searching)&&(
           <div style={{border:"1px solid var(--border)",borderRadius:14,padding:"18px 20px",marginBottom:16,
             background:"linear-gradient(135deg,rgba(212,168,67,.10),rgba(212,168,67,.02))"}}>
             <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:12,marginBottom:14}}>
@@ -830,7 +980,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                   <span style={{width:22,height:22,borderRadius:"50%",background:"var(--gold)",color:"#1a0f00",fontSize:12,fontWeight:900,display:"flex",alignItems:"center",justifyContent:"center"}}>3</span>
                   <span style={{fontSize:14,fontWeight:800,color:"var(--text)"}}>Label &amp; find</span>
                 </div>
-                <div style={{fontSize:12.5,color:"var(--muted)",lineHeight:1.45}}>Print QR labels for your bins and racks from the <b>Labels</b> tab — scan with any phone to see what's inside. Then tag items by show as you pull them.</div>
+                <div style={{fontSize:12.5,color:"var(--muted)",lineHeight:1.45}}>Print QR labels for your bins{IS_BINTROVE?"":" and racks"} from the <b>{IS_BINTROVE?"Bin Labels":"Labels"}</b> tab — scan with any phone to see what's inside. {IS_BINTROVE?"No printer? Search finds things too.":"Then tag items by show as you pull them."}</div>
               </div>
             </div>
           </div>
@@ -857,11 +1007,28 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             </div>
           </div>
         )}
-        <div style={{fontSize:13,fontWeight:700,color:"var(--faint)",marginBottom:12}}>{total.toLocaleString()} item{total!==1?"s":""}{fetchErr?" · couldn't load: "+fetchErr:""}</div>
+        {savedMsg&&<div ref={savedRef} role="status" data-testid="bt-saved-msg" style={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",gap:10,background:"#E6F4F1",border:"1px solid #1C9E8F",borderRadius:10,padding:"11px 14px",marginBottom:12,fontSize:14.5,fontWeight:700,color:"#0A5450",overflowWrap:"anywhere",scrollMarginTop:10}}>
+          <span style={{flex:"1 1 180px"}}>✓ {savedMsg.text}</span>
+          {savedMsg.noBin&&savedMsg.ids?.length>0&&homeBins.length>0&&(
+            <select data-testid="bt-saved-bin" aria-label="Put in a bin" className="fs" disabled={busy} value="" style={{width:"auto",maxWidth:200}}
+              onChange={async e=>{ const bin=await putInBin(savedMsg.ids,e.target.value); if(bin) setSavedMsg(m=>m&&({...m,text:`Saved ${m.what} in ${bin.name}.`,noBin:false})); }}>
+              <option value="">Put in a bin…</option>
+              {homeBins.map(b=><option key={b.id} value={b.id}>📦 {b.name}</option>)}
+            </select>
+          )}
+          {savedMsg.noBin&&savedMsg.ids?.length>0&&binsKnown&&!homeBins.length&&!naming&&<button data-testid="bt-saved-newbin" className="btn btn-g btn-sm" disabled={busy} onClick={()=>setNaming(true)}>Put in a bin</button>}
+          {naming&&<NameBin busy={busy} cta="Save in this bin" onName={async name=>{ const made=await makeBin(name); if(!made) return; const bin=await putInBin(savedMsg.ids,made); if(bin) setSavedMsg(m=>m&&({...m,text:`Saved ${m.what} in ${bin.name}.`,noBin:false})); else setNaming(false); }}/>}
+          {savedMsg.ids?.length>0&&canDelete&&<button data-testid="bt-undo" className="btn btn-o btn-sm" disabled={busy} onClick={undoSaved}>Undo</button>}
+          <button onClick={()=>setSavedMsg(null)} aria-label="Dismiss" style={{background:"none",border:"none",color:"inherit",cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>}
+        <div style={{fontSize:13,fontWeight:700,color:"var(--faint)",marginBottom:12}}>{total.toLocaleString()} item{total!==1?"s":""}{fetchErr?" · couldn't load: "+fetchErr:""}
+          {unfiled>0&&view!=="locations"&&locFilter==="all"&&<button data-testid="bt-unfiled" onClick={()=>{ setNoBinF(v=>!v); setSelectMode(!noBinF&&canEdit); setSelected(new Set()); if(!noBinF){ setBulkField("location"); setBulkValue(""); } }}
+            style={{background:"none",border:"none",padding:"4px 0 4px 10px",color:"#0A5450",fontWeight:700,fontSize:13,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>{noBinF?"Show everything":unfiled+" not in a bin. Fix"}</button>}
+          {noBinF&&<div style={{fontWeight:600,marginTop:4}}>{homeBins.length||!binsKnown?"Tap the things that go together, then pick their bin above.":<>Name your first bin, then tap what goes in it.<NameBin busy={busy} cta="Add bin" onName={makeBin}/></>}</div>}</div>
         {view==="grid"&&(loadingRows
           ?<div className="empty"><div className="empty-ico">⏳</div><h3>Loading…</h3></div>
           :rows.length===0
-          ?<div className="empty"><div className="empty-ico">{IS_BINTROVE?"📦":vCfg.icon}</div><h3>No Items Found</h3><p>{anyFilter?"Try adjusting search or filters.":"Add your first item to build your catalog."}</p>{!anyFilter&&canAdd&&<button className="btn btn-g" onClick={()=>{setActive(null);setModal("a")}}><span style={{width:15,height:15,display:"flex"}}>{Ic.plus}</span>Add First Item</button>}</div>
+          ?<div className="empty"><div className="empty-ico">{IS_BINTROVE?"📦":vCfg.icon}</div><h3>No Items Found</h3><p>{anyFilter?"Try adjusting search or filters.":(IS_BINTROVE?"Add your first item and you'll be able to search for it.":"Add your first item to build your catalog.")}</p>{!anyFilter&&canAdd&&<button className="btn btn-g" onClick={()=>{setActive(null);setModal("a")}}><span style={{width:15,height:15,display:"flex"}}>{Ic.plus}</span>Add First Item</button>}</div>
           :<div className="inv-grid">
               {rows.map(item=>{
                 const cat=vCAT[item.category]||vCAT.other||CAT.other;
@@ -870,14 +1037,14 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                     onClick={()=>selectMode ? toggleSelect(item.id) : openD(item)}
                     style={{position:"relative",...(selectMode?{cursor:"pointer",outline:selected.has(item.id)?"2px solid var(--gold)":"2px solid transparent",outlineOffset:2,background:selected.has(item.id)?"rgba(212,168,67,.06)":""}:{})}}>
                     {selectMode&&<div style={{position:"absolute",top:10,left:10,zIndex:10,width:24,height:24,borderRadius:6,border:"2px solid",borderColor:selected.has(item.id)?"var(--gold)":"rgba(255,255,255,.6)",background:selected.has(item.id)?"var(--gold)":"rgba(0,0,0,.35)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,fontWeight:900,color:"#1a0f00"}}>{selected.has(item.id)?"✓":""}</div>}
-                    <div className="inv-img" onMouseEnter={()=>item.img&&setHoverImg(item.img)} onMouseLeave={()=>setHoverImg(null)}>{item.img?<img src={item.img} alt={item.name} loading="lazy"/>:<CatCard catId={item.category} width="100%" height={220} vertical={vVertical}><div style={{padding:"0 14px 12px",color:"#fff"}}></div></CatCard>}</div>
+                    <div className="inv-img" onMouseEnter={()=>item.img&&!(IS_BINTROVE&&window.matchMedia("(hover: none)").matches)&&setHoverImg(item.img)} onMouseLeave={()=>setHoverImg(null)}>{item.img?<img src={item.img} alt={item.name} loading="lazy"/>:<CatCard catId={item.category} width="100%" height={220} vertical={vVertical}><div style={{padding:"0 14px 12px",color:"#fff"}}></div></CatCard>}</div>
                     <div className="inv-body">
                       {schoolName&&<div style={{fontSize:10,fontWeight:800,textTransform:"uppercase",letterSpacing:1.5,color:"#42a5f5",marginBottom:4,display:"flex",alignItems:"center",gap:4}}><span>🏫</span>{schoolName}</div>}
                       <div className="inv-cat" style={{color:cat.color}}>{cat.icon} {cat.label}</div>
                       <div className="inv-name">{item.name}</div>
                       {item.location&&<div style={{fontSize:12,color:"var(--muted)",marginBottom:4,display:"flex",alignItems:"center",gap:3}}>📍 {item.location}</div>}
-                      <div className="inv-meta">{item.display_id&&<span className="chip" style={{fontFamily:"monospace",fontWeight:800,color:"var(--amber)",letterSpacing:.5}}>{item.display_id}</span>}<span className="chip">{item.condition}</span><span className="chip">×{item.qty}</span>{item.low_stock_threshold>0&&item.qty<=item.low_stock_threshold&&<span className="chip" style={{background:"rgba(230,74,25,.18)",color:"#ff7043",fontWeight:800}}>⚠ Low Stock</span>}{item.size!=="N/A"&&<span className="chip">{item.size}</span>}{item.custom&&Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=><span className="chip" key={k} title={k}>{k}: {String(v)}</span>)}<span className="chip">{item.avail}</span></div>
-                      <div className="inv-foot"><span className={`mkt-badge ${mktCls(item.mkt)}`}>{item.mkt}</span>{item.mkt==="For Loan"?<span style={{fontSize:12,color:"#00838f",fontWeight:700}}>{item.loan_period||2}wk loan{item.deposit>0?" · "+fmt$(item.deposit)+" dep.":""}</span>:item.mkt!=="Not Listed"&&<span className="price">{item.rent>0?fmt$(item.rent)+"/wk":""}{item.rent>0&&item.sale>0?" · ":""}{item.sale>0?fmt$(item.sale):""}</span>}</div>
+                      <div className="inv-meta">{item.display_id&&<span className="chip" style={{fontFamily:"monospace",fontWeight:800,color:"var(--amber)",letterSpacing:.5}}>{item.display_id}</span>}<span className="chip">{item.condition}</span><span className="chip">×{item.qty}</span>{item.low_stock_threshold>0&&item.qty<=item.low_stock_threshold&&<span className="chip" style={{background:"rgba(230,74,25,.18)",color:"#ff7043",fontWeight:800}}>⚠ Low Stock</span>}{item.size!=="N/A"&&(item.size||!IS_BINTROVE)&&<span className="chip">{item.size}</span>}{item.custom&&Object.entries(item.custom).filter(([k,v])=>v!=null&&v!=="").map(([k,v])=><span className="chip" key={k} title={k}>{k}: {String(v)}</span>)}{!(IS_BINTROVE&&/^(In Stock|Stored)$/.test(item.avail||""))&&<span className="chip">{item.avail}</span>}</div>
+                      {!IS_BINTROVE&&<div className="inv-foot"><span className={`mkt-badge ${mktCls(item.mkt)}`}>{item.mkt}</span>{item.mkt==="For Loan"?<span style={{fontSize:12,color:"#00838f",fontWeight:700}}>{item.loan_period||2}wk loan{item.deposit>0?" · "+fmt$(item.deposit)+" dep.":""}</span>:item.mkt!=="Not Listed"&&<span className="price">{item.rent>0?fmt$(item.rent)+"/wk":""}{item.rent>0&&item.sale>0?" · ":""}{item.sale>0?fmt$(item.sale):""}</span>}</div>}
                     </div>
                   </div>
                 );
@@ -894,7 +1061,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
             <table>
               <thead><tr>
                 {selectMode&&<th style={{width:36}}></th>}
-                <th style={{width:60}}>#</th><th></th><th>Item</th><th>Category</th><th>Cond.</th><th>Qty</th><th>Location</th><th>Avail.</th><th>Market</th><th></th>
+                <th style={{width:60}}>#</th><th></th><th>Item</th><th>Category</th><th>Cond.</th><th>Qty</th><th>{IS_BINTROVE?"Bin":"Location"}</th><th>Avail.</th>{!IS_BINTROVE&&<th>Market</th>}<th></th>
               </tr></thead>
               <tbody>
                 {rows.map(item=>{
@@ -923,7 +1090,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
                         {item.location||"—"}
                       </td>
                       <td>{item.avail}</td>
-                      <td><span className={"mkt-badge "+mktCls(item.mkt)}>{item.mkt}</span></td>
+                      {!IS_BINTROVE&&<td><span className={"mkt-badge "+mktCls(item.mkt)}>{item.mkt}</span></td>}
                       <td><div style={{display:"flex",gap:4}}>
                         {!selectMode&&<button className="ico-btn" aria-label="Edit item" onClick={e=>{e.stopPropagation();openE(item)}}>{Ic.edit}</button>}
                         {!selectMode&&canDelete&&<button className="ico-btn" aria-label="Delete item" style={{color:"var(--red)"}} onClick={e=>{e.stopPropagation();setConfirmDel({id:item.id,name:item.name})}}>{Ic.trash}</button>}
@@ -945,7 +1112,7 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
         )}
         {!loadingRows&&rows.length>0&&view!=="locations"&&<div style={{textAlign:"center",fontSize:12,color:"var(--faint)",marginTop:10}}>Showing {rows.length.toLocaleString()} of {total.toLocaleString()}</div>}
       </div>
-      {view==="locations"&&<LocationsPanel
+      {view==="locations"&&<LocationsPanel canPublish={!org?._isMember} startAdd={addBin} onAddStarted={()=>setAddBin(false)} onBinMade={IS_BINTROVE?binMade:null}
         userId={userId}
         items={items}
         vertical={vVertical}
@@ -975,9 +1142,27 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
           </div>
         </div>
       </Modal>}
-      {showImport&&<CSVImport userId={userId} vertical={vVertical} onClose={()=>setShowImport(false)} onImport={async()=>{setShowImport(false);const{data}=await SB.from("items").select("*").eq("org_id",userId).order("added",{ascending:false}).limit(2000);if(data&&onImported)onImported(data);refetch();}}/>}
+      {confirmMany&&<Modal title={"Delete "+itemsWord(confirmMany.length)+"?"} onClose={()=>!busy&&setConfirmMany(null)}>
+        <div data-testid="bt-confirm-many" style={{padding:"4px 2px 2px"}}>
+          <p style={{fontSize:15,color:"var(--ink)",margin:"0 0 20px",lineHeight:1.5,overflowWrap:"anywhere"}}>
+            {(()=>{ // picks stay picked when a search or filter hides them, so name everything, hidden ones first
+              const shown=new Set(rows.map(r=>r.id)), name=id=>(items.find(i=>i.id===id)||rows.find(r=>r.id===id))?.name||"an item with no name";
+              const hidden=confirmMany.filter(id=>!shown.has(id)), list=[...hidden,...confirmMany.filter(id=>shown.has(id))].map(name);
+              return list.slice(0,5).join(", ")+(list.length>5?" and "+(list.length-5)+" more":"")+". "+(hidden.length?(hidden.length===list.length?(list.length===1?"It isn’t":"None of these are"):itemsWord(hidden.length)+(hidden.length===1?" isn’t":" aren’t"))+" in the list you’re looking at. ":"");
+            })()}This can’t be undone.
+          </p>
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+            <button className="btn btn-o" disabled={busy} onClick={()=>setConfirmMany(null)}>Cancel</button>
+            <button className="btn btn-d" disabled={busy} onClick={deleteSelected}>{busy?"Deleting…":"Delete "+confirmMany.length}</button>
+          </div>
+        </div>
+      </Modal>}
+      {showImport&&<CSVImport userId={userId} vertical={vVertical} onClose={()=>setShowImport(false)} onImport={async()=>{setShowImport(false);const{data,error}=await loadAll(()=>SB.from("items").select("*").eq("org_id",userId).order("added",{ascending:false}));if(data&&!error&&onImported)onImported(data);refetch();}}/>}
       {showBulk&&<BulkPhotoAdd userId={userId} vertical={vVertical} cats={vCATS} onClose={()=>setShowBulk(false)} onImport={(data)=>{if(onImported)onImported(data);refetch();}}/>}
-      {showBatch&&<BatchScanModal presetBinId={IS_BINTROVE?(locFilter!=="all"?locFilter:null):null} userId={userId} cats={vCATS} vertical={vVertical} conds={getVertical(vVertical).conditions} onClose={()=>setShowBatch(false)} onAdd={onAdd} onDone={()=>{setShowBatch(false);refetch();}}/>}
+      {showBatch&&<BatchScanModal presetBinId={IS_BINTROVE?(locFilter!=="all"?locFilter:null):null} userId={userId} cats={vCATS} vertical={vVertical} conds={getVertical(vVertical).conditions} onClose={()=>setShowBatch(false)} onAdd={onAdd} onDone={(saved)=>{setShowBatch(false);refetch();if(saved)showSaved(saved.count,saved.name,saved.bin,saved.ids,saved.mixed);}}/>}
+      {firstPhoto&&<BatchScanModal first fresh={!items.length} email={org?.email} onType={typeInstead} onClose={()=>{leaveFirst();if(!items.length){noteStep(SB,userId,"looked_around");onLookAround?.();}}} userId={userId} cats={vCATS} vertical={vVertical} conds={vCONDS} onAdd={onAdd} onDone={(saved)=>{leaveFirst();refetch();showSaved(saved.count,saved.name,saved.bin,saved.ids,saved.mixed);}}/>}
+      {binAsk&&<BinAsk orgId={userId} bin={binAsk} onNo={()=>{setQuiet("bin",userId);setBinAsk(null);}} onFile={file=>{setBinPhoto({bin:binAsk,file});setBinAsk(null);}}/>}
+      {binPhoto&&<BatchScanModal startFile={binPhoto.file} presetBinId={binPhoto.bin.id} userId={userId} cats={vCATS} vertical={vVertical} conds={vCONDS} onClose={()=>setBinPhoto(null)} onAdd={onAdd} onDone={(saved)=>{setBinPhoto(null);refetch();showSaved(saved.count,saved.name,saved.bin,saved.ids,saved.mixed);}}/>}
     </div>
     </>)}
   </>
@@ -1015,16 +1200,35 @@ function cropToFile(srcUrl, box) {
   });
 }
 
-function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClose, onAdd, onDone, presetBinId = null }) {
+// BinTrove: name a new bin right where it's needed.
+function NameBin({ busy, cta, onName }) {
+  const [name, setName] = useState("");
+  const go = () => { if (name.trim() && !busy) onName(name.trim()); };
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, flex: "1 1 100%", marginTop: 6 }}>
+      <input data-testid="bt-name-bin" aria-label="New bin name" className="fi" autoFocus style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Garage Shelf A" value={name}
+        onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} />
+      <button data-testid="bt-name-bin-save" className="btn btn-g btn-sm" disabled={busy || !name.trim()} onClick={go}>{busy ? "Saving…" : cta}</button>
+    </div>
+  );
+}
+
+function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClose, onAdd, onDone, presetBinId = null, first = false, fresh = false, email = null, onType = null, startFile = null }) {
   const [step, setStep] = useState("photo");   // photo | loading | review
   // BinTrove: every item found in the photo goes into one bin (usually the bin being photographed).
   const [bins, setBins] = useState([]);
   const [binId, setBinId] = useState("");
+  const [binsLoaded, setBinsLoaded] = useState(false);
   useEffect(() => {
     if (!IS_BINTROVE || !userId) return;
     let live = true;
-    SB.from("storage_locations").select("id,name,code").eq("org_id", userId).eq("vertical", vertical).order("name")
-      .then(({ data }) => { if (!live) return; const list = data || []; setBins(list); setBinId(pickDefaultBin(list, presetBinId, recallBin(userId))); });
+    SB.from("storage_locations").select("id,name,code,created_at").eq("org_id", userId).eq("vertical", vertical).order("name")
+      .then(({ data }) => {
+        if (!live || !data) return;
+        // With nothing saved yet, the bin made last is the empty one they stopped at.
+        const last = first && fresh && [...data].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))[0];
+        setBins(data); setBinsLoaded(true); setBinId(last ? String(last.id) : pickDefaultBin(data, presetBinId, recallBin(userId)));
+      });
     return () => { live = false; };
   }, [userId, vertical, presetBinId]);
   // New households have no bins yet, so a bin can be made right here.
@@ -1037,7 +1241,7 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
     const { data, error } = await SB.from("storage_locations").insert({ org_id: userId, vertical, name }).select("id,name,code").single();
     setSavingBin(false);
     if (error || !data) { alert(capMessage(error?.message) || "Couldn't make that bin. Please try again."); return null; }
-    setBins(p => [...p, data]); setBinId(String(data.id)); setNewBin(null);
+    setBins(p => [...p, data]); binsChanged(); setBinId(String(data.id)); setNewBin(null);
     return data;
   };
   const [img, setImg] = useState(null);
@@ -1045,7 +1249,9 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   const [err, setErr] = useState("");
   const [info, setInfo] = useState(null);       // {used,limit}
   const [adding, setAdding] = useState(false);
+  const [partial, setPartial] = useState(false); // the photo held more than one scan could list
   const fileRef = React.useRef();
+  const pickRef = React.useRef();
 
   const CONDS = (conds && conds.length) ? conds : ["New", "Good", "Used", "Fragile", "For Donation"];
   const TEAL = "#0F6E6B", TEAL_D = "#0A5450", LINE = "#e7e2d7", MUT = "#5d706d";
@@ -1054,51 +1260,78 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   const head = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid " + LINE };
   const body = { padding: 20 };
 
+  const note = s => { if (IS_BINTROVE) noteStep(SB, userId, s); };
+  const started = useRef(false);
+  useEffect(() => { if (startFile && !started.current) { started.current = true; runScan(startFile); } }, []);
+  useEffect(() => { if (step === "review") note("list_shown"); }, [step]);
+  useEffect(() => { if (err && step === "photo") note("scan_failed"); }, [err, step]);
+  // BinTrove: after a few seconds the wait offers a way out, and it gives up by itself. A later answer is ignored.
+  const runNo = useRef(0), slowTimer = useRef(null), limitTimer = useRef(null);
+  const [slow, setSlow] = useState(false);
+  const clearTimers = () => { clearTimeout(slowTimer.current); clearTimeout(limitTimer.current); };
+  const endRun = () => { runNo.current++; clearTimers(); };
+  useEffect(() => () => { if (IS_BINTROVE) endRun(); }, []);
+  const stopScan = () => { note("scan_stopped"); endRun(); setImg(null); setStep("photo"); };
   const runScan = async (file) => {
     if (!file) return;
-    setErr(""); setStep("loading");
+    const mine = ++runNo.current, gone = () => IS_BINTROVE && runNo.current !== mine;
+    setErr(""); setPartial(false); setStep("loading");
+    if (IS_BINTROVE) {
+      setSlow(false); clearTimers();
+      slowTimer.current = setTimeout(() => setSlow(true), 2000);
+      limitTimer.current = setTimeout(() => { if (gone()) return; endRun(); logScanFailure(userId, "no_answer", "batch"); setImg(null); setErr("That took too long. Check your connection and try again."); setStep("photo"); }, 75000);
+    }
     try {
       const url = await uploadPhoto(file, userId);
-      if (!url) { setErr("That photo couldn't be used — try another."); setStep("photo"); return; }
+      if (gone()) return;
+      if (!url) { clearTimers(); logScanFailure(userId, "photo_not_uploaded", "batch"); setErr(photoProblemText(false)); setStep("photo"); return; }
       setImg(url);
       const { data: { session } } = await SB.auth.getSession();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/scan-item`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + (session?.access_token || "") },
-        body: JSON.stringify({ url, mode: "batch", vertical, categories: cats.map(c => ({ id: c.id, label: c.label })), conditions: CONDS }),
+        body: JSON.stringify({ url, mode: "batch", vertical, ...(IS_BINTROVE ? { org_id: userId } : {}), categories: cats.map(c => ({ id: c.id, label: c.label })), conditions: CONDS }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok || d.error) { setErr(d.message || "The scan didn't work — try a clearer photo or add items manually."); setStep("photo"); return; }
-      const list = (d.suggestions || []).map(s => ({ ...s, qty: s.quantity || 1, keep: true, img: url, cropping: !!s.box }));
+      if (gone()) return;
+      clearTimers();
+      if (!res.ok || d.error) { if (!d.error) logScanFailure(userId, "http_" + res.status, "batch"); setErr(d.message || "The scan didn't work — try a clearer photo or add items manually."); setStep("photo"); return; }
+      const list = (d.suggestions || []).map((s, i) => ({ ...s, key: i, qty: s.quantity || 1, keep: true, img: url, cropping: !!s.box }));
       if (!list.length) { setErr("Couldn't make out any items. Try a closer photo."); setStep("photo"); return; }
-      setRows(list); setInfo({ used: d.used, limit: d.limit }); setStep("review");
+      setRows(list); setInfo({ used: d.used, limit: d.limit }); setPartial(!!d.partial); setStep("review");
       // Auto-crop each item out of the shelf photo so its picture shows just that item
       // (best-effort — falls back to the full photo, and the user can replace it per item).
       list.forEach(async (s, idx) => {
         if (!s.box) return;
         let cropped = null;
         try { const file = await cropToFile(url, s.box); if (file) cropped = await uploadPhoto(file, userId); } catch (e) {}
-        setRows(p => p.map((r, i) => i === idx ? { ...r, img: cropped || r.img, cropping: false } : r));
+        setRows(p => p.map(r => r.key === idx ? { ...r, img: cropped || r.img, cropping: false } : r));
       });
-    } catch (e) { setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
+    } catch (e) { if (gone()) return; clearTimers(); logScanFailure(userId, "no_answer", "batch"); setErr("The scan didn't work — try again or add items manually."); setStep("photo"); }
   };
 
+  // Things saved without a bin can't be found by bin later. Say so where it's decided, but never block it.
+  const askBin = IS_BINTROVE && step === "review" && binsLoaded && !binId && !(newBin || "").trim();
+  // A new household has nothing to pick from, so the box for naming a bin is already open.
+  useEffect(() => { if (IS_BINTROVE && step === "review" && binsLoaded && !bins.length) setNewBin(n => n === null ? "" : n); }, [step, binsLoaded, bins.length]);
+  const nameOnly = first && binsLoaded && !bins.length; // nothing to pick from: one box, and Save makes the bin
   const binPicker = IS_BINTROVE ? (
-    <div style={{ background: "#F3FBF9", border: "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
-      <label htmlFor="bt-batch-bin" style={{ display: "block", fontSize: 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>Put these in:</label>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+    <div data-testid={askBin ? "bt-ask-bin" : undefined} style={{ background: askBin ? "#FFF3D6" : "#F3FBF9", border: askBin ? "2px solid #D99A1C" : "1px solid #BFE3DC", borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
+      <label htmlFor={nameOnly ? "bt-first-bin" : "bt-batch-bin"} style={{ display: "block", fontSize: first ? 15 : 13, fontWeight: 700, color: TEAL_D, marginBottom: 6 }}>{askBin ? "Which bin are these in? " + (bins.length ? "Pick" : "Name") + " one so you can find them later." : nameOnly ? "Name the bin:" : "Put these in:"}</label>
+      {askBin && <div data-testid="bt-ask-any-place" style={{ fontSize: 13, color: "#6b4e00", margin: "-2px 0 8px" }}>(It can also be a room, a shelf or a closet.)</div>}
+      {!nameOnly && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <select id="bt-batch-bin" data-testid="bt-batch-bin" className="fs" style={{ flex: "1 1 160px" }} value={binId} onChange={e => { setBinId(e.target.value); setNewBin(null); }}>
-          <option value="">{bins.length ? "Not in a bin yet" : "No bins yet"}</option>
+          <option value="">{bins.length || !binsLoaded ? "Not in a bin yet" : "No bins yet"}</option>
           {bins.map(b => <option key={b.id} value={b.id}>📦 {b.name}{b.code ? " (" + b.code + ")" : ""}</option>)}
         </select>
         {newBin === null && <button type="button" className="btn btn-o btn-sm" data-testid="bt-batch-newbin" onClick={() => setNewBin("")}>+ New bin</button>}
-      </div>
+      </div>}
       {newBin !== null && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-          <input className="fi" aria-label="New bin name" autoFocus style={{ flex: "1 1 160px" }} placeholder="Bin name, e.g. Tree" value={newBin}
-            onChange={e => setNewBin(e.target.value)} onKeyDown={e => { if (e.key === "Enter") createBin(); }} />
-          <button type="button" className="btn btn-g btn-sm" onClick={createBin} disabled={!newBin.trim() || savingBin}>{savingBin ? "Saving…" : "Add bin"}</button>
-          <button type="button" className="btn btn-o btn-sm" onClick={() => setNewBin(null)}>Cancel</button>
+          <input id={nameOnly ? "bt-first-bin" : undefined} className="fi" aria-label="New bin name" autoFocus={step !== "review" || bins.length > 0} style={{ flex: "1 1 160px" }} placeholder={first ? "e.g. Garage shelf" : "Bin name, e.g. Tree"} value={newBin}
+            onChange={e => setNewBin(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !nameOnly) createBin(); }} />
+          {!nameOnly && <><button type="button" className="btn btn-g btn-sm" onClick={createBin} disabled={!newBin.trim() || savingBin}>{savingBin ? "Saving…" : "Add bin"}</button>
+          <button type="button" className="btn btn-o btn-sm" onClick={() => setNewBin(null)}>Cancel</button></>}
         </div>
       )}
     </div>
@@ -1108,16 +1341,21 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
   const keptCount = rows.filter(r => r.keep).length;
 
   // Replace one item's photo (snap or choose) — e.g. when the auto-crop isn't tight.
-  const retakePhoto = async (i, file) => {
+  const retakePhoto = async (key, file) => {
     if (!file) return;
-    setRows(p => p.map((r, idx) => idx === i ? { ...r, cropping: true } : r));
+    setRows(p => p.map(r => r.key === key ? { ...r, cropping: true } : r));
     let u = null; try { u = await uploadPhoto(file, userId); } catch (e) {}
-    setRows(p => p.map((r, idx) => idx === i ? { ...r, img: u || r.img, cropping: false } : r));
+    setRows(p => p.map(r => r.key === key ? { ...r, img: u || r.img, cropping: false } : r));
   };
 
+  const doneRef = useRef({ count: 0, name: "", bin: "", ids: [] }); // saved so far, across retries
+  const [details, setDetails] = useState(!first); // the first list is just names; the rest can wait
+  const close = () => { if (adding) return; if (step === "review" && !doneRef.current.count) note("list_closed"); if (doneRef.current.count && onDone) onDone(doneRef.current); else onClose(); };
   const addKept = async () => {
     if (adding || !keptCount) return;
-    setAdding(true);
+    setAdding(true); setErr("");
+    const done = doneRef.current, saved = new Set();
+    let failed = false;
     try {
       let bin = IS_BINTROVE ? (bins.find(b => String(b.id) === String(binId)) || null) : null;
       // A bin name typed but not saved yet still counts. If it can't be made, keep the list.
@@ -1126,45 +1364,65 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
         if (!bin) { setAdding(false); return; }
       }
       if (IS_BINTROVE) rememberBin(userId, bin ? bin.id : "");
+      if (done.count && done.bin !== (bin ? bin.name : "")) done.mixed = true; // a retry into another bin
+      done.bin = bin ? bin.name : "";
       for (const r of rows) {
         if (!r.keep || !r.name.trim()) continue;
-        const saved = await onAdd({
+        const row = await onAdd({
           ...(bin ? { location_id: bin.id, location: bin.name || "" } : {}),
           id: uid(), name: r.name.trim(), category: r.category, condition: r.condition,
           qty: parseInt(r.qty, 10) || 1, notes: r.notes || "", img: (r.img || img), images: (r.img || img) ? [r.img || img] : [],
           purchase_cost: (r.est_value != null ? r.est_value : ""), avail: "In Stock", mkt: "Not Listed",
           added: new Date().toISOString(), review_status: "approved",
-        });
-        if (IS_BINTROVE && !saved) break;   // plan limit or save error: already explained once
+        }, { stay: true });
+        if (!row) { failed = true; break; }   // plan limit or save error: already explained once
+        done.count++; done.name = r.name.trim(); if (row.id) done.ids.push(row.id); saved.add(r.key);
       }
-    } catch (e) {}
+    } catch (e) { failed = true; }
     setAdding(false);
-    if (onDone) onDone();
+    // Keep what wasn't saved on screen. The saved ones leave the list, so trying again can't add them twice.
+    if (failed) {
+      setRows(p => p.filter(r => !saved.has(r.key)));
+      setErr((saved.size ? "Saved " + saved.size + ". " : "") + "The things below aren't saved yet. " + (!first ? "Try again, or close to leave them out." : done.count ? "Try again, or leave the rest out." : "Please try again."));
+      return;
+    }
+    if (onDone) onDone(done);
   };
 
-  return (
-    <div style={overlay} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={sheet}>
-        <div style={head}>
+  // The first screen sits outside the page, so the menu never shows through while the page fades in.
+  const place = el => first ? createPortal(el, document.body) : el;
+  return place(
+    <div style={first ? { ...overlay, zIndex: 400, background: "#F6FAF9", padding: "20px 14px 40px" } : overlay} onClick={e => !first && e.target === e.currentTarget && close()}>
+      <div style={first ? { ...sheet, maxWidth: 480, boxShadow: "0 4px 24px rgba(10,60,56,.1)" } : sheet}>
+        {first ? <div style={{ textAlign: "center", padding: "18px 0 0", fontWeight: 800, fontSize: 18, color: TEAL }}>BinTrove</div> : <div style={head}>
           <div style={{ fontWeight: 800, fontSize: 17, color: TEAL_D }}>📷 Scan several items</div>
-          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, color: MUT, cursor: "pointer", lineHeight: 1 }}>×</button>
-        </div>
+          <button onClick={close} style={{ background: "none", border: "none", fontSize: 22, color: MUT, cursor: "pointer", lineHeight: 1 }}>×</button>
+        </div>}
         <div style={body}>
-          {step === "photo" && (
+          {step === "photo" && first && <FirstPhotoStart orgId={userId} email={email} fresh={fresh} binName={fresh ? bins.find(b => String(b.id) === String(binId))?.name : null} err={err} onFile={runScan} onType={onType} onLeave={close} />}
+          {step === "photo" && !first && (
             <div>
               <p style={{ fontSize: 14, color: MUT, lineHeight: 1.6, marginTop: 0 }}>{IS_BINTROVE
                 ? "Pick a bin, then take one photo of what's going in it. Spread things out a little so each one shows. You check the list before anything is saved. One photo uses one scan."
                 : "Take one photo of several things at once — a shelf, a drawer, a rack of costumes, a pile of props. It lists each item it sees and you pick what to add. One photo uses one scan."}</p>
               {binPicker}
               {err && <div style={{ background: "#fff4f4", border: "1px solid #e0a0a0", borderRadius: 8, padding: "10px 12px", fontSize: 13, color: "#8a2a2a", marginBottom: 12 }}>{err}</div>}
-              <button className="btn btn-g" onClick={() => fileRef.current && fileRef.current.click()}>📸 Take / choose photo</button>
+              {IS_BINTROVE ? (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-g" onClick={() => fileRef.current && fileRef.current.click()}>📸 Take a photo</button>
+                  <button className="btn btn-o" data-testid="bt-batch-choose" onClick={() => pickRef.current && pickRef.current.click()}>🖼 Choose a photo</button>
+                  {/* no "capture" here: with it, phones open the camera and skip the photo library */}
+                  <input ref={pickRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files && e.target.files[0]; runScan(f); e.target.value = ""; }} />
+                </div>
+              ) : <button className="btn btn-g" onClick={() => fileRef.current && fileRef.current.click()}>📸 Take / choose photo</button>}
               <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={e => runScan(e.target.files && e.target.files[0])} />
             </div>
           )}
           {step === "loading" && (
             <div style={{ textAlign: "center", padding: "30px 0", color: MUT }}>
               {img && <img src={img} alt="" style={{ maxWidth: 220, borderRadius: 10, marginBottom: 14, display: "block", margin: "0 auto 14px" }} />}
-              <div>Identifying everything in the photo…</div>
+              <div>{first ? "Looking at your photo. This takes a few seconds…" : "Identifying everything in the photo…"}</div>
+              {IS_BINTROVE && slow && <button type="button" className="btn btn-o" data-testid="bt-scan-stop" style={{ marginTop: 18 }} onClick={stopScan}>Stop and go back</button>}
             </div>
           )}
           {step === "review" && (
@@ -1172,28 +1430,31 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
               <div style={{ display: "flex", gap: 12, marginBottom: 14, alignItems: "flex-start" }}>
                 {img && <img src={img} alt="" style={{ width: 92, height: 92, objectFit: "cover", borderRadius: 10, flexShrink: 0 }} />}
                 <div style={{ fontSize: 13, color: TEAL_D }}>
-                  <b>Found {rows.length} item{rows.length !== 1 ? "s" : ""}.</b> Uncheck anything you don't want, edit the rest, then add them. Values are estimates.
-                  {info && info.limit != null && <div style={{ color: MUT, marginTop: 4 }}>{Math.max(0, info.limit - info.used)} scans left this period.</div>}
+                  <b>Found {rows.length} item{rows.length !== 1 ? "s" : ""}.</b> {first ? "Uncheck anything you don't want. Tap a name to fix it." : "Uncheck anything you don't want, edit the rest, then add them. Values are estimates."}
+                  {!first && info && info.limit != null && <div style={{ color: MUT, marginTop: 4 }}>{Math.max(0, info.limit - info.used)} scans left this period.</div>}
                 </div>
               </div>
-              {binPicker}
-              <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid " + LINE, borderRadius: 10 }}>
+              {IS_BINTROVE && !partial && <div data-testid="bt-batch-missing" style={{ fontSize: 13, color: MUT, marginBottom: 12 }}>Anything missing? Add these, then take another photo.</div>}
+              {partial && <div data-testid="bt-batch-partial" style={{ background: "#FFF8E8", border: "1px solid #E5C77A", borderRadius: 8, padding: "10px 12px", fontSize: 13, color: "#6b4e00", marginBottom: 12 }}>That's a full photo, so some things may be missing from this list. Add these, then take another photo of anything left out.</div>}
+              {!first && binPicker}
+              {err && <div role="alert" style={{ background: "#fff4f4", border: "1px solid #e0a0a0", borderRadius: 8, padding: "10px 12px", fontSize: 13, color: "#8a2a2a", marginBottom: 12 }}>{err}</div>}
+              <div style={{ maxHeight: first ? undefined : 360, overflowY: "auto", border: "1px solid " + LINE, borderRadius: 10 }}>
                 {rows.map((r, i) => (
-                  <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "10px 12px", borderBottom: i < rows.length - 1 ? "1px solid " + LINE : "none", opacity: r.keep ? 1 : .5 }}>
-                    <input type="checkbox" checked={r.keep} onChange={e => updRow(i, "keep", e.target.checked)} style={{ width: 18, height: 18, flexShrink: 0, marginTop: 4 }} />
+                  <div key={r.key} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "10px 12px", borderBottom: i < rows.length - 1 ? "1px solid " + LINE : "none", opacity: r.keep ? 1 : .5 }}>
+                    <input type="checkbox" checked={r.keep} onChange={e => updRow(i, "keep", e.target.checked)} aria-label={IS_BINTROVE ? "Keep " + r.name : undefined} style={first ? { width: 24, height: 24, flexShrink: 0, alignSelf: "center" } : { width: 18, height: 18, flexShrink: 0, marginTop: 4 }} />
                     <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
                       <div style={{ width: 54, height: 54, borderRadius: 8, overflow: "hidden", background: "#f3f0e8", display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid " + LINE }}>
                         {r.cropping ? <span style={{ fontSize: 10, color: MUT }}>…</span>
                           : (r.img ? <img src={r.img} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span style={{ fontSize: 18 }}>🖼</span>)}
                       </div>
-                      <label style={{ fontSize: 10, color: TEAL, cursor: "pointer", fontWeight: 700 }}>
+                      {details && <label style={{ fontSize: 10, color: TEAL, cursor: "pointer", fontWeight: 700 }}>
                         Replace
-                        <input type="file" accept="image/*" capture="environment" hidden onChange={e => { retakePhoto(i, e.target.files && e.target.files[0]); e.target.value = ""; }} />
-                      </label>
+                        <input type="file" accept="image/*" capture="environment" hidden onChange={e => { retakePhoto(r.key, e.target.files && e.target.files[0]); e.target.value = ""; }} />
+                      </label>}
                     </div>
-                    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6, ...(first && !details ? { alignSelf: "center" } : {}) }}>
                       <input className="fi" value={r.name} onChange={e => updRow(i, "name", e.target.value)} placeholder="Item name" style={{ fontWeight: 600 }} />
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {details && <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                         <select className="fs" value={r.category} onChange={e => updRow(i, "category", e.target.value)} style={{ flex: "1 1 130px" }}>
                           {cats.map(c => <option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}
                         </select>
@@ -1202,16 +1463,21 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
                         </select>
                         <input className="fi" type="number" min="1" value={r.qty} onChange={e => updRow(i, "qty", e.target.value)} title="Quantity" style={{ width: 62 }} />
                         <input className="fi" type="number" min="0" value={r.est_value == null ? "" : r.est_value} onChange={e => updRow(i, "est_value", e.target.value === "" ? null : Number(e.target.value))} placeholder="$ value" style={{ width: 90 }} />
-                      </div>
-                      <input className="fi" value={r.notes || ""} onChange={e => updRow(i, "notes", e.target.value)} placeholder="Notes (color, size, material…)" style={{ fontSize: 13 }} />
+                      </div>}
+                      {details && <input className="fi" value={r.notes || ""} onChange={e => updRow(i, "notes", e.target.value)} placeholder="Notes (color, size, material…)" style={{ fontSize: 13 }} />}
                     </div>
                   </div>
                 ))}
               </div>
-              <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "flex-end" }}>
-                <button className="btn btn-o" onClick={onClose} disabled={adding}>Cancel</button>
-                <button className="btn btn-g" onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "")}</button>
-              </div>
+              {first ? <>
+                {!details && <button type="button" onClick={() => setDetails(true)} style={{ background: "none", border: "none", padding: "11px 4px", color: TEAL_D, fontFamily: "inherit", fontSize: 13.5, fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>Show categories, amounts and values</button>}
+                <div style={{ marginTop: details ? 14 : 4 }}>{binPicker}</div>
+                <button type="button" data-testid="bt-first-save" style={{ ...bigButton, opacity: adding || savingBin || !keptCount ? .6 : 1 }} onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Saving…" : "Save " + keptCount + " item" + (keptCount !== 1 ? "s" : "") + (askBin ? " without a bin" : "")}</button>
+                <div style={{ textAlign: "center" }}><button type="button" data-testid="bt-first-again" disabled={adding} onClick={() => { if (doneRef.current.count) { close(); return; } note("list_closed"); setErr(""); setRows([]); setImg(null); setStep("photo"); }} style={{ background: "none", border: "none", padding: "13px 8px", color: MUT, fontFamily: "inherit", fontSize: 14, fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}>{doneRef.current.count ? "Leave the rest out" : "Start again with another photo"}</button></div>
+              </> : <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "flex-end" }}>
+                <button className="btn btn-o" onClick={close} disabled={adding}>Cancel</button>
+                <button className="btn btn-g" onClick={addKept} disabled={adding || savingBin || !keptCount}>{adding ? "Adding…" : "Add " + keptCount + " item" + (keptCount !== 1 ? "s" : "") + (askBin ? " without a bin" : "")}</button>
+              </div>}
             </div>
           )}
         </div>

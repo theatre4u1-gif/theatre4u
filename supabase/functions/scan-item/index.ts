@@ -61,8 +61,26 @@ function extractJson(text: string): unknown {
   try { return JSON.parse(t.slice(a, b + 1)); } catch { return null; }
 }
 
+// A reply that hits the length limit stops mid-list. Keep every entry that was finished.
+function salvageItems(text: string): unknown[] {
+  const start = text.indexOf("[", Math.max(0, text.indexOf('"items"')));
+  if (start === -1) return [];
+  const out: unknown[] = [];
+  let depth = 0, from = -1, inStr = false, esc = false;
+  for (let i = start + 1; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "{") { if (depth++ === 0) from = i; }
+    else if (c === "}" && depth > 0 && --depth === 0) { try { out.push(JSON.parse(text.slice(from, i + 1))); } catch { /* skip a bad entry */ } }
+    else if (c === "]" && depth === 0) break;
+  }
+  return out;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  let onCrash: ((reason: string) => Promise<void>) | null = null; // set once we know whose scan this is
   try {
     if (!SERVICE_KEY) return json({ error: "server", message: "Service not configured." }, 500);
     const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
@@ -73,9 +91,14 @@ Deno.serve(async (req) => {
     const { data: userData, error: userErr } = await sb.auth.getUser(token);
     const user = userData?.user;
     if (userErr || !user) return json({ error: "auth", message: "Please sign in and try again." }, 401);
-    const orgId = user.id;
-
     const bodyIn = await req.json().catch(() => ({}));
+    // BinTrove: scanning in a home someone shares with you uses that home's scans, but only if the
+    // database says you may (shared_homes_for exists on the BinTrove project only). Anything else is your own.
+    let orgId = user.id;
+    if (typeof bodyIn?.org_id === "string" && bodyIn.org_id !== user.id) {
+      const { data: shared } = await sb.rpc("shared_homes_for", { p_user: user.id });
+      if (Array.isArray(shared) && shared.includes(bodyIn.org_id)) orgId = bodyIn.org_id;
+    }
     const url = bodyIn?.url;
     const mode = bodyIn?.mode === "batch" ? "batch" : "single";
     if (!url || typeof url !== "string") return json({ error: "input", message: "No image provided." }, 400);
@@ -108,6 +131,13 @@ Deno.serve(async (req) => {
     const { data: org } = await sb.from("orgs").select("home_plan, plan, plan_expires_at, vertical, org_type").eq("id", orgId).maybeSingle();
     const isHome = (bodyIn?.vertical === "home") || org?.vertical === "home" || org?.org_type === "home";
     const limits = isHome ? SCAN_LIMITS_HOME : SCAN_LIMITS_SCHOOL;
+    const brand = isHome ? "bintrove" : "school";
+    // Say why a scan failed. Only status "ok" counts toward the plan, so these never use a scan up.
+    const fail = async (reason: string) => {
+      console.error("scan-item failed:", mode, reason);
+      await sb.from("ai_scan_log").insert({ org_id: orgId, mode, brand, status: "error:" + reason });
+    };
+    onCrash = fail;
     const plan = (isHome ? (org?.home_plan || "free") : (org?.plan || "free")) as string;
     const def = limits[plan] || limits.free;
     const since = periodStart(plan, org?.plan_expires_at ?? null, limits);
@@ -139,29 +169,38 @@ Only include items you can actually see. Output ONLY the JSON object, no prose, 
 ${FIELDS}
 Output ONLY the JSON object, no prose, no markdown fences.`;
 
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
+    let r: Response;
+    try { r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: "claude-haiku-4-5-20251001",
-        max_tokens: mode === "batch" ? 1500 : 300,
+        max_tokens: mode === "batch" ? 4000 : 300, // 20 boxed items need about 2,500
         system: SYSTEM,
         messages: [{ role: "user", content: [
           { type: "image", source: { type: "url", url } },
           { type: "text", text: mode === "batch" ? "List the distinct items in this photo as the JSON described." : "Identify this item and return the JSON entry." },
         ] }],
       }),
-    });
+    }); } catch (e) {
+      await fail("ai_unreachable");
+      return json({ error: "ai", message: "The scan didn't go through. Please try again or add the item manually." }, 502);
+    }
     if (!r.ok) {
       console.error("Anthropic scan failed:", r.status, await r.text().catch(() => ""));
-      await sb.from("ai_scan_log").insert({ org_id: orgId, mode, status: "error" });
+      await fail("ai_http_" + r.status);
       return json({ error: "ai", message: "The scan didn't go through. Please try again or add the item manually." }, 502);
     }
     const d = JSON.parse(await r.text());
     const text = d?.content?.[0]?.text || "";
-    const parsed = extractJson(text) as Record<string, unknown> | null;
+    const cutOff = d?.stop_reason === "max_tokens";
+    let parsed = extractJson(text) as Record<string, unknown> | null;
+    if (mode === "batch" && (cutOff || !parsed)) {
+      const saved = salvageItems(text);
+      if (saved.length) parsed = { items: saved };
+    }
     if (!parsed) {
-      await sb.from("ai_scan_log").insert({ org_id: orgId, mode, status: "error" });
+      await fail(cutOff ? "cut_off" : "unreadable_reply");
       return json({ error: "parse", message: "Couldn't read that photo. Try a clearer or closer shot, or add items manually." }, 502);
     }
 
@@ -182,22 +221,21 @@ Output ONLY the JSON object, no prose, no markdown fences.`;
       return { name: String(raw.name ?? "").slice(0, 120), category, condition, quantity, est_value: estValue,
         notes: String(raw.notes ?? "").slice(0, 160), confidence: ["high", "medium", "low"].includes(String(raw.confidence)) ? String(raw.confidence) : "medium", box };
     };
-    const brand = isHome ? "bintrove" : "school";
-
     if (mode === "batch") {
       const arr = Array.isArray((parsed as { items?: unknown }).items) ? (parsed as { items: unknown[] }).items : [];
       const suggestions = arr.slice(0, MAX_BATCH).filter((x) => x && typeof x === "object").map((x) => normalize(x as Record<string, unknown>)).filter((s) => s.name);
       if (!suggestions.length) {
-        await sb.from("ai_scan_log").insert({ org_id: orgId, mode, brand, status: "error" });
+        await fail("no_items_seen");
         return json({ error: "empty", message: "Couldn't make out any items. Try a clearer or closer photo." }, 502);
       }
       await sb.from("ai_scan_log").insert({ org_id: orgId, mode: "batch", brand, item_count: suggestions.length, status: "ok" });
-      return json({ suggestions, used: usedN + 1, limit: def.limit, plan });
+      return json({ suggestions, used: usedN + 1, limit: def.limit, plan, ...(cutOff || arr.length >= MAX_BATCH ? { partial: true } : {}) });
     }
     const suggestion = normalize(parsed);
     await sb.from("ai_scan_log").insert({ org_id: orgId, mode: "single", brand, item_count: 1, status: "ok" });
     return json({ suggestion, used: usedN + 1, limit: def.limit, plan });
   } catch (e) {
+    if (onCrash) await onCrash("crash").catch(() => {});
     return json({ error: "server", message: "Something went wrong. Please try again or add the item manually.", detail: String(e) }, 500);
   }
 });

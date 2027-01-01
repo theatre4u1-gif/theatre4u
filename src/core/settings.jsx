@@ -21,7 +21,7 @@ import { US_STATES, STATE_NAMES, geocodeLocation } from "../lib/geo.js";
 // ══════════════════════════════════════════════════════════════════════════════
 const ROLES = [
   { id: "stage_manager", label: "Stage Manager", icon: "📋", desc: "Add, edit, delete items · Funding Tracker · Backstage Exchange · Community" },
-  { id: "crew",          label: "Crew",          icon: "🔧", desc: "Add and edit items · Upload photos" },
+  { id: "crew",          label: "Crew",          icon: "🔧", desc: "Add items with photos · Check items out and in · Can't edit or delete" },
   { id: "house",         label: "House",         icon: "🎟", desc: "View and look up items only" },
 ];
 const ROLE_MAP = Object.fromEntries(ROLES.map(r => [r.id, r]));
@@ -483,7 +483,7 @@ function TeamSettings({ userId, orgName, plan, org }) {
               </div>
             </div>
             <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 12, lineHeight: 1.5 }}>
-              Anyone with this code joins as <strong>Crew</strong> — they can add and edit items.
+              Anyone with this code joins as <strong>Crew</strong> — they can add items, but not edit or delete them. To give someone more access, change their role above.
               Post it in your costume room or send it to your team.
               {codeEnds && <> <strong>This code works through {codeEnds}.</strong> Join codes last up to {JOIN_CODE_MONTHS} months; after that, create a new one here.</>}
             </div>

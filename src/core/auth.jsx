@@ -160,7 +160,7 @@ export function AuthOverlay({onAuth, pendingInvite, inviteInfo, nativeMode=false
           // Look up referrer by ref code and link them
           const refCode = getRefCode();
           if (refCode) {
-            const { data: referrer } = await SB.from("orgs")
+            const { data: referrer } = await SB.from("org_directory")
               .select("id").eq("referral_code", refCode).single();
             if (referrer?.id && referrer.id !== data.user.id) {
               await SB.from("orgs").update({ referred_by_org: referrer.id })
@@ -492,7 +492,7 @@ export function GoogleProfileSetup({user, onDone}){
     setLoading(true);
     try{
       const email = user?.email || "";
-      await SB.from("orgs").upsert({
+      const { error: saveErr } = await SB.from("orgs").upsert({
         id:user.id, name:orgName, email, director_name: ownerName.trim()||null,
         type:"", phone:"", location:"", bio:"",
         state: stateCode, zipcode: zipcode,
@@ -505,6 +505,14 @@ export function GoogleProfileSetup({user, onDone}){
         terms_accepted_at: new Date().toISOString(),
         terms_version: "2026-08",
       },{onConflict:"id",ignoreDuplicates:false});
+      if(saveErr){
+        // Refused by the access rules: this account's original program now belongs to someone else.
+        setErr(saveErr.code==="42501"
+          ? "This account's program was transferred to another owner. Contact hello@theatre4u.org and we'll set you up."
+          : "Something went wrong saving your program. Please try again.");
+        setLoading(false);
+        return;
+      }
       // Track signup conversion with UTM attribution (same as password signup)
       const _sid = window.__t4u_sid || sessionStorage.getItem("t4u_sid") || null;
       const _utm = window.__t4u_utm || JSON.parse(sessionStorage.getItem("t4u_utm")||"{}");
@@ -525,7 +533,7 @@ export function GoogleProfileSetup({user, onDone}){
       // Referral link-up (same as password signup)
       const refCode = getRefCode();
       if(refCode){
-        const{data:referrer}=await SB.from("orgs").select("id").eq("referral_code",refCode).single();
+        const{data:referrer}=await SB.from("org_directory").select("id").eq("referral_code",refCode).single();
         if(referrer?.id && referrer.id!==user.id){
           await SB.from("orgs").update({referred_by_org:referrer.id}).eq("id",user.id);
           await SB.rpc("award_referral_points",{p_new_org_id:user.id});

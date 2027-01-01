@@ -25,7 +25,7 @@ export function Messages({ userId, orgName, openConvId, onClearOpenConv }) {
     (data||[]).forEach(c => { ids.add(c.org_a); ids.add(c.org_b); });
     ids.delete(userId);
     if (ids.size > 0) {
-      const { data: orgs } = await SB.from("orgs").select("id,name").in("id", [...ids]);
+      const { data: orgs } = await SB.from("org_directory").select("id,name").in("id", [...ids]);
       const map = {};
       (orgs||[]).forEach(o => map[o.id] = o.name);
       map[userId] = orgName || "You";
@@ -65,7 +65,7 @@ export function Messages({ userId, orgName, openConvId, onClearOpenConv }) {
   // Search orgs for new general conversation
   const searchOrgs = async (q) => {
     if (q.length < 2) { setFoundOrgs([]); return; }
-    const { data } = await SB.from("orgs").select("id,name,location")
+    const { data } = await SB.from("org_directory").select("id,name,location")
       .ilike("name", `%${q}%`).neq("id", userId).limit(8);
     setFoundOrgs(data || []);
   };

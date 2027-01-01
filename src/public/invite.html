@@ -497,10 +497,10 @@ async function handleSignup() {
   const orgName = invResult?.org_name || inviteData?.org_name || 'the program';
   const role    = invResult?.role     || inviteData?.role     || 'crew';
 
-  // Send "You're in" email via signup-notify (team member path — no org needed)
+  // Send the "You're in" email.
   fetch('https://ldmmphwivnnboyhlxipl.supabase.co/functions/v1/signup-notify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${activeSession.access_token}` },
     body: JSON.stringify({
       is_team_member: true,
       org_email: email,

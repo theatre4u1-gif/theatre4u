@@ -7,11 +7,11 @@
 // Deployed live 2026-08-30 (verify_jwt false). Scheduled by pg_cron job "theatre4u-daily-pulse"
 // (0 13 * * *) which calls this function via net.http_post. The metric SQL lives in the
 // public.get_daily_pulse() function (migration get_daily_pulse_function). Test without sending:
-//   GET .../functions/v1/daily-pulse?dry=1
+//   GET .../functions/v1/daily-pulse?dry=1 (replies with the subject only: this address is open to the internet)
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
-const money = (c: number) => '$' + (Math.round((c || 0)) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (c: number) => (c < 0 ? '-$' : '$') + (Math.abs(Math.round(c || 0)) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const p = (t: string, extra = '') => `<p style="font-size:14px;color:#3a3a3a;line-height:1.6;margin:0 0 10px;${extra}">${t}</p>`;
 const h = (t: string) => `<div style="font-size:12px;font-weight:800;color:#8a8272;text-transform:uppercase;letter-spacing:.5px;margin:22px 0 8px">${t}</div>`;
@@ -25,6 +25,10 @@ function platSummary(d: any): string {
   if (keys.length <= 1) return '';
   return ' (' + keys.map(k => `${by[k]} ${k}`).join(', ') + ')';
 }
+
+// "Theatre4u $220.92, BinTrove $3.00": the brands that make up a total. Always names all three.
+const BRANDS = ['Theatre4u', 'ArtsTracker', 'BinTrove'];
+const byBrand = (m: any) => [...BRANDS, ...Object.keys(m || {}).filter(b => !BRANDS.includes(b))].map(b => `${b} ${money((m || {})[b] || 0)}`).join(', ');
 
 function compose(d: any): { subject: string; html: string; text: string } {
   const fmtDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'long', day: 'numeric' }).format(new Date());
@@ -59,7 +63,7 @@ function compose(d: any): { subject: string; html: string; text: string } {
 
   // Subscriptions and revenue
   let revHtml = p(`Active subscriptions: <strong>${d.active_subs}</strong>. Founding programs: <strong>${d.founding_count}</strong>. Total active programs: <strong>${d.total_active_programs}</strong>.`);
-  revHtml += p(`Revenue this month: <strong>${money(d.revenue_month_cents)}</strong>. New payments in the last 24 hours: <strong>${d.payments_24h_count}</strong> (${money(d.payments_24h_cents)}).`);
+  revHtml += p(`Artstracker LLC revenue this month, after refunds: <strong>${money(d.revenue_month_cents)}</strong> (${byBrand(d.revenue_month_by_brand)}). New payments in the last 24 hours: <strong>${d.payments_24h_count}</strong> (${money(d.payments_24h_cents)}).`);
   if (pastDue.length) {
     revHtml += p('<strong style="color:#c0392b">Failed payments to help with:</strong>');
     revHtml += '<ul style="margin:0 0 10px;padding-left:18px">' + pastDue.map((o: any) => `<li style="font-size:14px;color:#c0392b;line-height:1.7">${o.name || o.email} (${o.email || ''})</li>`).join('') + '</ul>';
@@ -88,7 +92,7 @@ function compose(d: any): { subject: string; html: string; text: string } {
     `Daily pulse, ${fmtDay}`, '', headline, '',
     'New signups:', signText, '',
     `Subscriptions: ${d.active_subs} active, ${d.founding_count} founding, ${d.total_active_programs} total programs.`,
-    `Revenue this month: ${money(d.revenue_month_cents)}. Payments last 24h: ${d.payments_24h_count} (${money(d.payments_24h_cents)}).`,
+    `Artstracker LLC revenue this month, after refunds: ${money(d.revenue_month_cents)} (${byBrand(d.revenue_month_by_brand)}). Payments last 24h: ${d.payments_24h_count} (${money(d.payments_24h_cents)}).`,
     pastDue.length ? `Failed payments: ${pastDue.map((o: any) => o.name || o.email).join(', ')}` : '',
     '', atRisk.length ? `At risk: ${atRisk.map((o: any) => (o.name || o.email) + ' (' + o.days + 'd)').join(', ')}` : 'At risk: none.',
   ].filter(x => x !== '').join('\n');
@@ -106,7 +110,7 @@ Deno.serve(async (req: Request) => {
     const { data, error } = await SB.rpc('get_daily_pulse');
     if (error) throw error;
     const { subject, html, text } = compose(data);
-    if (dry) return new Response(JSON.stringify({ ok: true, dry: true, subject, data, html }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
+    if (dry) return new Response(JSON.stringify({ ok: true, dry: true, subject }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
     if (!KEY) return new Response(JSON.stringify({ error: 'RESEND_API_KEY not set' }), { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } });
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
