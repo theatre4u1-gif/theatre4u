@@ -13,16 +13,6 @@ async function pgGet(path:string,token?:string){
   return Array.isArray(rows)?rows:null;
 }
 
-async function rpc(fn:string,body:unknown){
-  const res=await fetch(`${BASE}/rest/v1/rpc/${fn}`,{
-    method:'POST',
-    headers:{...svcH(),'Content-Type':'application/json'},
-    body:JSON.stringify(body)
-  });
-  if(!res.ok)return null;
-  return res.json();
-}
-
 async function buildResponse(item:Record<string,unknown>, req:Request){
   const orgId=item.org_id as string;
   const orgRows=await pgGet(`orgs?id=eq.${encodeURIComponent(orgId)}&select=id,name,email,phone,location,bio,qr_privacy,qr_contact_fields,label_prefix&limit=1`);
@@ -104,36 +94,28 @@ Deno.serve(async(req:Request)=>{
     // Don't return 404 yet — fall through to other checks
   }
 
-  // ── 3. T4U-000001 legacy pool code ─────────────────────────────────────────
-  if(/^T4U-\d{6}$/i.test(itemId)){
-    const result=await rpc('lookup_label',{p_code:itemId.toUpperCase()});
-    if(!result)return respond({error:"Label not found",pool_code:true},404);
-    if(result.status==='claimed'&&result.item_id){
-      const rows=await pgGet(`items?id=eq.${encodeURIComponent(result.item_id)}&select=${ITEM_SELECT}`);
-      if(rows?.length){
-        const data=await buildResponse(rows[0] as Record<string,unknown>,req);
-        return respond({...data,pool_code:true,label_code:itemId});
-      }
-    }
-    return respond({...result,pool_code:true,label_code:itemId});
-  }
-
-  // ── 4. OVHS-0001 style org pool code ──────────────────────────────────────
-  if(/^[A-Z]{2,6}-\d{4}$/i.test(itemId)){
-    const result=await rpc('lookup_label',{p_code:itemId.toUpperCase()});
-    if(result){
-      if(result.status==='claimed'&&result.item_id){
-        const rows=await pgGet(`items?id=eq.${encodeURIComponent(result.item_id)}&select=${ITEM_SELECT}`);
+  // ── 3. Pre-printed label code: OVHS-0001, or the older T4U-000001 ──────────
+  // A label printed with the older code keeps working through legacy_code. Read here with the server
+  // key; programs can only read their own labels. No match falls through: OVHS-PROP-1000 is an item ID.
+  if(/^[A-Z0-9-]{2,12}-\d{4,6}$/i.test(itemId)){
+    const code=itemId.toUpperCase();
+    const labels=await pgGet(`label_pool?or=(code.eq.${code},legacy_code.eq.${code})&select=code,org_id,item_id,status&limit=2`);
+    const label=(labels?.find(l=>l.code===code)??labels?.[0]) as Record<string,string|null>|undefined;
+    if(label){
+      if(label.status==='claimed'&&label.item_id){
+        const rows=await pgGet(`items?id=eq.${encodeURIComponent(label.item_id)}&org_id=eq.${label.org_id}&select=${ITEM_SELECT}`);
         if(rows?.length){
           const data=await buildResponse(rows[0] as Record<string,unknown>,req);
-          return respond({...data,pool_code:true,label_code:itemId});
+          return respond({...data,pool_code:true,label_code:label.code});
         }
       }
-      return respond({...result,pool_code:true,label_code:itemId});
+      // Not linked, or its item was deleted: the page offers to link it.
+      const org=label.org_id?(await pgGet(`orgs?id=eq.${label.org_id}&select=name&limit=1`))?.[0]:null;
+      return respond({pool_code:true,label_code:label.code,org_id:label.org_id,org_name:(org as Record<string,unknown>|null)?.name??null});
     }
   }
 
-  // ── 5. display_id – org-prefixed e.g. OVHS-COST-001 ────────────────────────
+  // ── 4. display_id – org-prefixed e.g. OVHS-COST-001 ────────────────────────
   const displayIdMatch=itemId.match(/^([A-Z]{2,6})-([A-Z]+-\d+)$/i);
   if(displayIdMatch){
     const orgPrefix=displayIdMatch[1].toUpperCase();
@@ -148,6 +130,6 @@ Deno.serve(async(req:Request)=>{
     }
   }
 
-  // ── 6. Nothing matched ────────────────────────────────────────────────────
+  // ── 5. Nothing matched ────────────────────────────────────────────────────
   return respond({error:"Item not found",legacy:true},404);
 });

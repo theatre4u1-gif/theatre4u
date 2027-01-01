@@ -8,7 +8,8 @@ import { APP_NAME, LOGO_ICON, LOGO_FULL, IS_ARTSTRACKER, APP_URL, APP_EMAIL } fr
 import { useCurrentSale } from "./promo-bar.jsx";
 import { salePrice } from "./promo.js";
 import { getRefCode } from "./helpers.js";
-import { CAT_MAP } from "./inventory.js";
+import { CAT_MAP, getCatsMerged } from "./inventory.js";
+import { linkLabel } from "./label-link.js";
 import { QR } from "./qr.js";
 import { CSS } from "./styles.js";
 import { usp } from "../lib/backgrounds.js";
@@ -607,7 +608,7 @@ export function PublicOrgPage({ slug }) {
 // ── UnassignedLabelAssigner ───────────────────────────────────────────────────
 // Shown when someone scans a blank label. Lets the owner assign it to an item
 // or add a new item, all from the scan page.
-function UnassignedLabelAssigner({ labelCode, onDone }) {
+function UnassignedLabelAssigner({ labelCode, orgId, orgName, onDone }) {
   const [session,    setSession]    = useState(null);
   const [items,      setItems]      = useState([]);
   const [loading,    setLoading]    = useState(true);
@@ -618,32 +619,45 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
   const [newName,    setNewName]    = useState("");
   const [newCat,     setNewCat]     = useState("costumes");
   const [newLoc,     setNewLoc]     = useState("");
+  const [vertical,   setVertical]   = useState("theatre");
+  const [blocked,    setBlocked]    = useState(""); // why this person can't link this label
 
   useEffect(()=>{
     (async()=>{
       const { data:{ session:s } } = await SB.auth.getSession();
       setSession(s);
       if(s){
-        // Load items that don't already have a label
-        const {data} = await loadAll(()=>SB.from("items")
-          .select("id,name,category,location,display_id")
-          .eq("org_id", s.user.id)
-          .order("name"));
-        setItems(data||[]);
+        // The label belongs to one program, which may not be the one this sign-in was created with.
+        // The database makes the real decision; this only avoids offering what it would refuse.
+        const [{data:org,error:e1},{data:me,error:e2}] = await Promise.all([
+          SB.from("orgs").select("id,vertical").eq("id",orgId).maybeSingle(),
+          SB.from("org_members").select("role,vertical").eq("org_id",orgId).eq("user_id",s.user.id).maybeSingle(),
+        ]);
+        if(e1||e2) setBlocked("We couldn't load your account. Check your connection and scan the label again.");
+        else if(!org) setBlocked(`This label belongs to ${orgName||"another program"}. Sign in with an account for that program to link it.`);
+        else if(me && ["crew","house"].includes(me.role)) setBlocked("Your role can't link labels. Ask your program director to link this one.");
+        else {
+          const v = me?.vertical || org.vertical || "theatre";
+          setVertical(v);
+          if(v!=="theatre") setNewCat(getCatsMerged(v)[0]?.id || "other");
+          const {data} = await loadAll(()=>SB.from("items")
+            .select("id,name,category,location,display_id")
+            .eq("org_id", orgId)
+            .order("name"));
+          setItems(data||[]);
+        }
       }
       setLoading(false);
     })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- one label per visit
   },[]);
 
   const assign = async(itemId) => {
     setSaving(true); setErr("");
-    const {error} = await SB.from("label_pool")
-      .update({ item_id: itemId, status:"claimed", claimed_at: new Date().toISOString() })
-      .eq("code", labelCode);
-    if(error){ setErr("Could not assign label. Try again."); setSaving(false); return; }
-    // Also write the label code back to the item
-    await SB.from("items").update({ item_number: labelCode }).eq("id", itemId);
-    onDone();
+    const r = await linkLabel(labelCode, orgId, itemId);
+    if(r.ok) return onDone();
+    setErr(r.message); setSaving(false);
+    return r;
   };
 
   const createAndAssign = async() => {
@@ -651,7 +665,8 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
     setSaving(true); setErr("");
     const newItem = {
       id: crypto.randomUUID(),
-      org_id: session.user.id,
+      org_id: orgId,
+      vertical,
       name: newName.trim(),
       category: newCat,
       location: newLoc.trim(),
@@ -660,7 +675,12 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
     };
     const {error} = await SB.from("items").insert(newItem);
     if(error){ setErr("Could not create item. Try again."); setSaving(false); return; }
-    await assign(newItem.id);
+    const failed = await assign(newItem.id);
+    if(failed){
+      // The item is saved. Offer it in the list, so trying again doesn't add it twice.
+      setItems(p=>[newItem,...p]); setSearch(newItem.name); setMode("pick"); setNewName(""); setNewLoc("");
+      setErr(`"${newItem.name}" was added to your inventory, but the label isn't linked yet. ${failed.message}`);
+    }
   };
 
   if(loading) return <div style={{color:"rgba(255,255,255,.4)",fontSize:13}}>Checking account…</div>;
@@ -680,6 +700,8 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
       </a>
     </div>
   );
+
+  if(blocked) return <div role="alert" style={{color:"rgba(255,255,255,.7)",fontSize:14,lineHeight:1.7,maxWidth:360,margin:"0 auto"}}>{blocked}</div>;
 
   const filtered = items.filter(i =>
     !search || i.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -761,8 +783,8 @@ function UnassignedLabelAssigner({ labelCode, onDone }) {
               style={{width:"100%",padding:"9px 12px",borderRadius:8,
                 border:"1px solid rgba(255,255,255,.15)",
                 background:"#1a1520",color:"#fff",fontSize:14,fontFamily:"inherit"}}>
-              {Object.entries(CAT_MAP).map(([id,c])=>(
-                <option key={id} value={id}>{c.icon} {c.label}</option>
+              {getCatsMerged(vertical).map(c=>(
+                <option key={c.id} value={c.id}>{c.icon} {c.label}</option>
               ))}
             </select>
           </div>
@@ -802,7 +824,7 @@ export function PublicItemPage({ itemId }) {
   const [access,  setAccess]  = useState("full"); // "full" | "loan" | "guest" | "contact"
   const [contact, setContact] = useState(null);
 
-  const [poolLabel,   setPoolLabel]   = useState(null); // {code, org_name, status}
+  const [poolLabel,   setPoolLabel]   = useState(null); // {code, org_name, org_id}
   const [assigning,   setAssigning]   = useState(false);
   const [assignDone,  setAssignDone]  = useState(false);
 
@@ -826,7 +848,6 @@ export function PublicItemPage({ itemId }) {
             code:     json.label_code || cleanId,
             org_name: json.org_name   || null,
             org_id:   json.org_id     || null,
-            status:   json.status     || "assigned",
           });
           return;
         }
@@ -836,6 +857,7 @@ export function PublicItemPage({ itemId }) {
           setErr("Item not found.");
           return;
         }
+        setPoolLabel(null);
         setAccess(json.access || "full");
         if (json.contact) setContact(json.contact);
         const raw = json.item;
@@ -898,7 +920,7 @@ export function PublicItemPage({ itemId }) {
         <div style={{maxWidth:640,margin:"0 auto",padding:"24px 16px"}}>
 
           {/* Loading */}
-          {!item && !err && (
+          {!item && !err && !poolLabel && (
             <div style={{textAlign:"center",padding:60,color:"rgba(255,255,255,.4)"}}>
               <div style={{fontSize:42,marginBottom:12}}>🎭</div>
               <div>Loading item…</div>
@@ -906,7 +928,7 @@ export function PublicItemPage({ itemId }) {
           )}
 
           {/* ── Unassigned pool label ──────────────────────────────────────── */}
-          {poolLabel && !assignDone && (
+          {poolLabel && !assignDone && !item && (
             <div style={{textAlign:"center",padding:"40px 16px"}}>
               <div style={{fontSize:48,marginBottom:12}}>🏷️</div>
               <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,
@@ -920,21 +942,24 @@ export function PublicItemPage({ itemId }) {
               </div>
               <div style={{color:"rgba(255,255,255,.6)",fontSize:14,lineHeight:1.7,
                 maxWidth:360,margin:"0 auto 28px"}}>
-                This label hasn't been assigned to an item yet.
+                {poolLabel.org_id ? "This label hasn't been assigned to an item yet."
+                  : "This label hasn't been set up for a program yet, so it can't be linked to an item."}
                 {poolLabel.org_name && <><br/><strong style={{color:"rgba(255,255,255,.8)"}}>
                   {poolLabel.org_name}</strong> — scan this label from your Theatre4u
                   inventory to assign it to an item.</>}
               </div>
 
               {/* Two paths: logged-in owner can assign now, others prompted to sign in */}
-              <UnassignedLabelAssigner
+              {poolLabel.org_id && <UnassignedLabelAssigner
                 labelCode={poolLabel.code}
+                orgId={poolLabel.org_id}
+                orgName={poolLabel.org_name}
                 onDone={()=>setAssignDone(true)}
-              />
+              />}
             </div>
           )}
 
-          {poolLabel && assignDone && (
+          {poolLabel && assignDone && !item && (
             <div style={{textAlign:"center",padding:"40px 16px"}}>
               <div style={{fontSize:48,marginBottom:12}}>✅</div>
               <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,
