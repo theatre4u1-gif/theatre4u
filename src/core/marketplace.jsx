@@ -336,7 +336,7 @@ function Marketplace({items,org,plan="free",activeSchool=null,allSchoolsMode=fal
             // Merge form over base item, then strip any joined org_ fields before saving
             const merged={...editingItem,...form,id:editingItem.id};
             Object.keys(merged).forEach(k=>{ if(k.startsWith('org_')||k==='orgs') delete merged[k]; });
-            await onEdit(merged); setEditingItem(null);
+            if(await onEdit(merged)) setEditingItem(null); // not saved: the error was shown; keep the form
           }
         }} onCancel={()=>setEditingItem(null)} userId={org?.id} marketplaceEnabled={!!org?.marketplace_enabled} plan={plan} vertical={editingItem?.vertical||org?.vertical||"theatre"}/>
       </Modal>}
