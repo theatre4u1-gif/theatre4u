@@ -872,7 +872,7 @@ function AuthScreen({onAuth}) {
 // ── ══════════════════════════════════════════
 // ── ITEM DETAIL SCREEN
 // ── ══════════════════════════════════════════
-function ItemDetail({item, onBack, onEdited, onDeleted, userId, plan, isFree=false}) {
+function ItemDetail({item, onBack, onEdited, onDeleted, userId, plan, isFree=false, canEdit=true}) {
   const cat = CAT[item.category] || CAT.other;
   const [qr, setQr]     = useState(null);
   const [editing, setEd]= useState(false);
@@ -955,8 +955,8 @@ function ItemDetail({item, onBack, onEdited, onDeleted, userId, plan, isFree=fal
         )
       )
     ),
-    // Action buttons
-    h("div",{style:{position:"fixed",bottom:0,left:0,right:0,padding:"12px 20px",background:"rgba(10,10,15,.95)",borderTop:"1px solid var(--border)",display:"flex",gap:10,paddingBottom:"calc(var(--safe-bot) + 12px)"}},
+    // Action buttons (not for crew and house: the website and the database don't let them change items)
+    canEdit && h("div",{style:{position:"fixed",bottom:0,left:0,right:0,padding:"12px 20px",background:"rgba(10,10,15,.95)",borderTop:"1px solid var(--border)",display:"flex",gap:10,paddingBottom:"calc(var(--safe-bot) + 12px)"}},
       h("button",{className:"btn btn-ghost",style:{flex:1},onClick:()=>setEd(true)},Ic.edit(16)," Edit"),
       delConf
         ? h("button",{className:"btn btn-danger",style:{flex:1},onClick:deleteItem},"Confirm Delete")
@@ -3062,7 +3062,8 @@ function App() {
         buildCats(av);
       }
       const{data:itemData,error:itemErr}=await loadAll(()=>SB.from("items").select("*").eq("org_id",targetOrgId).order("added",{ascending:false}));
-      if(itemData) setItems(itemData);
+      // Items waiting for a director's approval stay out of the list, as on the website.
+      if(itemData) setItems(IS_BINTROVE ? itemData : itemData.filter(i=>i.review_status!=="pending"));
       setItemsKnown(!!itemData);
       if(itemErr) showT("Some items didn't load. Close and reopen the app to try again.","err",8000);
       // Load Stage Points balance
@@ -3071,7 +3072,16 @@ function App() {
     })();
   },[user]);
 
+  const lastPendingNote = useRef(0);
   const handleItemAdded = useCallback((item, msg)=>{
+    // The database holds a crew or house member's item for approval when the program asks for that.
+    if(!IS_BINTROVE && item.review_status==="pending"){
+      showT("Sent to your Program Director for approval.","ok",6000);
+      if(Date.now()-lastPendingNote.current > 10000) // one email for a whole scanned shelf
+        fetch(`${SB_URL}/functions/v1/pending-notify`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({org_id:item.org_id,item_name:item.name||null})}).catch(()=>{});
+      lastPendingNote.current = Date.now();
+      return;
+    }
     savedNow.current = true; note(item.org_id,"items_saved");
     setItems(p=>[item,...p]);
     showT(msg || "✓ Item added to inventory");
@@ -3137,7 +3147,9 @@ function App() {
   // programs still see the upgrade screen. BinTrove (home) users always get the app.
   const isPro  = hasPaidPlan(org);
   const isFree = !isPro && !IS_BINTROVE;
-  const tryAdd = (bin, how) => { if(isFree && freeRoom(items.length)<=0){ setLimitOpen(true); return; } openAdd(bin, how); };
+  const isStudentTier = !IS_BINTROVE && ["crew","house"].includes(org?._memberRole); // same as inventory-page.jsx
+  const addsOff = isStudentTier && org.student_uploads_mode==="off";
+  const tryAdd = (bin, how) => { if(addsOff){ showT("Only staff can add items in this program.","err",5000); return; } if(isFree && freeRoom(items.length)<=0){ setLimitOpen(true); return; } openAdd(bin, how); };
   if(isFree && IS_ARTSTRACKER) return h("div",{style:{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",height:"100vh",padding:32,textAlign:"center",gap:20}},
     h("div",{style:{fontSize:64}},"📱"),
     h("div",{style:{fontFamily:"'Cormorant Garamond',serif",fontSize:32,fontWeight:700,color:"#d4a843"}},"Pro Feature"),
@@ -3172,7 +3184,7 @@ function App() {
     Toast&&h(Toast,{toast}),
     !online && h("div",{className:"offline-bar"},"⚡ Offline — some features may be unavailable"),
     // View item detail (full screen)
-    viewItem && h(ItemDetail,{item:viewItem,onBack:()=>setViewItem(null),onEdited:handleItemEdited,onDeleted:handleItemDeleted,userId:org?.id||user.id,plan:org?.plan||"free",isFree}),
+    viewItem && h(ItemDetail,{item:viewItem,onBack:()=>setViewItem(null),onEdited:handleItemEdited,onDeleted:handleItemDeleted,userId:org?.id||user.id,plan:org?.plan||"free",isFree,canEdit:!isStudentTier}),
     // Tab content
     !viewItem && h("div",{style:{flex:1,overflow:"hidden",display:"flex",flexDirection:"column"}},
       !isStandalone && !firstOn && h(InstallBanner,null),
@@ -3190,7 +3202,7 @@ function App() {
       ))
     ),
     // FAB — only on home and inventory
-    !viewItem && !firstOn && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && h("button",{className:"fab",onClick:()=>tryAdd(null)},Ic.plus(26)),
+    !viewItem && !firstOn && (tab==="home"||tab==="inventory") && org?._memberRole !== "house" && !addsOff && h("button",{className:"fab",onClick:()=>tryAdd(null)},Ic.plus(26)),
     // Add sheet
     binAsk && h(BinAsk,{orgId:homeId,bin:binAsk,onNo:()=>{ setQuiet("bin",homeId); setBinAsk(null); },onPhoto:(file,bin)=>{ setBinAsk(null); openAdd(bin,{startFile:file}); }}),
     addOpen && h(AddSheet,{...addHow,onClose:()=>{ if(addHow.startTyping && !savedNow.current) note(homeId,"form_closed"); setAddOpen(false);setAddBin(null);},onAdded:handleItemAdded,userId:org?.id||user.id,plan:org?.plan||"free",ctx,presetBin:addBin,isFree,itemCount:items.length}),
