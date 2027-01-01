@@ -1,4 +1,4 @@
--- STAGED, NOT RUN. BinTrove database only (mdwuholylehviwezmadf), never the schools project.
+-- APPLIED Dec 31 2026 (Pacific). BinTrove database only (mdwuholylehviwezmadf), never the schools project.
 -- LPAD(x,3) also CUTS longer text: LPAD('1000',3,'0') = '100'. So in a home with 999 or more items the
 -- search for a free item number could keep trying used numbers until the time limit, and the add failed.
 -- Now pads to 3 digits but never cuts. New numbers only; no existing item is changed.

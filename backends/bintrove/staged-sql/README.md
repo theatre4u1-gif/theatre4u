@@ -66,7 +66,7 @@ the function once with `dry_run`.
 
 # BinTrove staged SQL: item numbers past 999 (2026-12-31)
 
-**Status: STAGED, NOT APPLIED.** Applying it needs Bob's explicit yes. BinTrove project only.
+**Status: APPLIED December 31, 2026 (Pacific)** (migration `fix_item_display_id_past_999`), on Bob's yes. BinTrove project only.
 
 | File | What it is |
 |---|---|
