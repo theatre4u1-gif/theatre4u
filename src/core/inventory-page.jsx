@@ -478,11 +478,12 @@ export function Inventory({items:itemsRaw=[],onAdd,onEdit,onDelete,userId, membe
   const del=async(id)=>{ await onDelete(id); setRows(prev=>prev.filter(r=>r.id!==id)); setTotal(t=>Math.max(0,t-1)); };
   const handleSave=async form=>{
     if(active&&modal==="e"){
-      await onEdit({...active,...form,id:active.id});
+      const saved=await onEdit({...active,...form,id:active.id});
+      if(!saved) return; // save failed: the error was shown; keep the form and what was typed
       setRows(prev=>prev.map(r=>r.id===active.id?{...r,...form,id:active.id}:r));
     } else {
       const saved=await onAdd({...form,id:uid(),added:new Date().toISOString(),review_status: submitsForReview?"pending":"approved"});
-      if(IS_BINTROVE&&!saved) return; // save failed: the error was shown; keep the form and what was typed
+      if(!saved) return; // save failed: the error was shown; keep the form and what was typed
       refetch();
       noteAdded(form,saved);
       if(submitsForReview){
@@ -1374,13 +1375,13 @@ function BatchScanModal({ userId, cats = [], vertical = "theatre", conds, onClos
           purchase_cost: (r.est_value != null ? r.est_value : ""), avail: "In Stock", mkt: "Not Listed",
           added: new Date().toISOString(), review_status: "approved",
         }, { stay: true });
-        if (IS_BINTROVE && !row) { failed = true; break; }   // plan limit or save error: already explained once
-        if (row) { done.count++; done.name = r.name.trim(); if (row.id) done.ids.push(row.id); saved.add(r.key); }
+        if (!row) { failed = true; break; }   // plan limit or save error: already explained once
+        done.count++; done.name = r.name.trim(); if (row.id) done.ids.push(row.id); saved.add(r.key);
       }
     } catch (e) { failed = true; }
     setAdding(false);
     // Keep what wasn't saved on screen. The saved ones leave the list, so trying again can't add them twice.
-    if (IS_BINTROVE && failed) {
+    if (failed) {
       setRows(p => p.filter(r => !saved.has(r.key)));
       setErr((saved.size ? "Saved " + saved.size + ". " : "") + "The things below aren't saved yet. " + (!first ? "Try again, or close to leave them out." : done.count ? "Try again, or leave the rest out." : "Please try again."));
       return;

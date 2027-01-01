@@ -137,6 +137,20 @@ async function moderateImage(publicUrl) {
   } catch (e) { return true; }
 }
 
+// Signed out for sure: no sign-in and no error. Offline, a sign-in due for renewal comes back empty WITH an
+// error; that person is still signed in, and telling them to reload would lose what they typed.
+async function reallySignedOut() {
+  try { const { data, error } = await SB.auth.getSession(); return !data?.session && !error; } catch (e) { return false; }
+}
+
+// What to tell someone whose item didn't save. The form stays open, so they can try again.
+export async function itemProblemText(error) {
+  console.error("Item not saved:", error);
+  const signedOut = await reallySignedOut();
+  const m = signedOut ? EM.itemSignedOut : EM.itemNotSaved;
+  return m.title + "\n\n" + m.body + (!signedOut && error?.message ? "\n\nDetails: " + error.message : "");
+}
+
 // Why the last upload failed, so the person is told the real reason.
 let photoProblem = EM.photoNotSaved;
 export const photoProblemText = (withTitle = true) => (withTitle ? photoProblem.title + "\n\n" : "") + photoProblem.body;
@@ -151,8 +165,7 @@ export async function uploadPhoto(file, userId) {
     const { error } = await SB.storage.from("item-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false });
     if (error) {
       console.error("Upload error:", error);
-      const { data: s } = await SB.auth.getSession();
-      if (!s?.session) photoProblem = EM.photoSignedOut;
+      if (await reallySignedOut()) photoProblem = EM.photoSignedOut;
       return null;
     }
     const { data } = SB.storage.from("item-photos").getPublicUrl(path);

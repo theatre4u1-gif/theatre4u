@@ -41,7 +41,7 @@ import { Ic } from "./icons.jsx";
 import { Pager, Modal, FbShareBtn, HeroImg, CatCard, CatThumb, LegalModal, LogoMarkDark, LogoMarkLight, ItemsShortNotice } from "./ui.jsx";
 import { PIN_COLORS, ROW_LABELS, COL_LABELS } from "./storage-map.js";
 import { QR } from "./qr.js";
-import { ItemForm, ItemDetail } from "./items.jsx";
+import { ItemForm, ItemDetail, itemProblemText } from "./items.jsx";
 import { FeedbackWidget } from "./feedback.jsx";
 import { Dashboard } from "./dashboard.jsx";
 import { Inventory } from "./inventory-page.jsx";
@@ -604,7 +604,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         alert("You've reached your plan's item limit. Upgrade to add more — opening your account.");
         setMob(false); setPage("profile"); return null;
       }
-      alert("Could not save item: "+error.message); console.error(error); return null;
+      alert(await itemProblemText(error)); return null;
     }
     if(data){
       setItems(p=>[data,...p]);
@@ -644,7 +644,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
     if(!payload.pin_id           ||payload.pin_id===""           )payload.pin_id           = null;
     if(!payload.rack_slot        ||payload.rack_slot===""        )payload.rack_slot         = null;
     const{data,error}=await SB.from("items").update(payload).eq("id",item.id).select().single();
-    if(error){ alert("Could not update item: "+error.message); console.error(error); return; }
+    if(error){ alert(await itemProblemText(error)); return null; }
     if(data){
       setItems(p=>p.map(x=>x.id===item.id?data:x));
       // If a funding source + cost is set, upsert the expenditure linked to this item
@@ -674,6 +674,7 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
         }
       }
     }
+    return data || null; // saved row, or null, so the form knows whether to close
   },[user,activeOrgId]);
 
   const del = useCallback(async(id)=>{
@@ -1416,8 +1417,8 @@ export function AppRoot({ demoStore = null, demoUser = null, onEnterDemo = null 
                     schoolLoading
                       ? <div style={{textAlign:"center",padding:48,color:"var(--muted)"}}>Loading {activeSchool.name}…</div>
                       : <Inventory items={schoolItems}
-                          onAdd={async(item)=>{ const row=sanitizeItemRow({...item,org_id:activeSchool.id}); const{data,error}=await SB.from("items").insert(row).select().single(); if(error){alert("Could not save item: "+error.message);console.error(error);return;} if(data) setSchoolItems(p=>[data,...p]); }}
-                          onEdit={async(item)=>{ const pl=sanitizeItemRow({...item}); delete pl.id; delete pl.org_id; delete pl.added; const{data,error}=await SB.from("items").update(pl).eq("id",item.id).select().single(); if(error){alert("Could not update item: "+error.message);console.error(error);}else if(data) setSchoolItems(p=>p.map(x=>x.id===item.id?data:x)); }}
+                          onAdd={async(item)=>{ const row=sanitizeItemRow({...item,org_id:activeSchool.id}); const{data,error}=await SB.from("items").insert(row).select().single(); if(error){alert(await itemProblemText(error));return null;} if(data) setSchoolItems(p=>[data,...p]); return data||null; }}
+                          onEdit={async(item)=>{ const pl=sanitizeItemRow({...item}); delete pl.id; delete pl.org_id; delete pl.added; const{data,error}=await SB.from("items").update(pl).eq("id",item.id).select().single(); if(error){alert(await itemProblemText(error));return null;} if(data) setSchoolItems(p=>p.map(x=>x.id===item.id?data:x)); return data||null; }}
                           onDelete={async(id)=>{ await SB.from("items").delete().eq("id",id); setSchoolItems(p=>p.filter(x=>x.id!==id)); }}
                           onImported={(data)=>setSchoolItems(data)}
                           onItemsPatched={(ids,put)=>{ const hit=new Set(ids); setSchoolItems(p=>p.map(x=>hit.has(x.id)?{...x,...put}:x)); }}
