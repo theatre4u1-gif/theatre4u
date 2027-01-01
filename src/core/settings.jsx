@@ -12,6 +12,7 @@ import { setCustomCats } from "./inventory.js";
 import { VERTICALS_LIST, getCats } from "../lib/verticals.js";
 import { PLANS_DEF } from "./plans.js";
 import { QR } from "./qr.js";
+import { JOIN_CODE_MONTHS, joinCodeExpiry, joinCodeState, joinCodeDate } from "../lib/join-code.js";
 import { BG, usp } from "../lib/backgrounds.js";
 import { US_STATES, STATE_NAMES, geocodeLocation } from "../lib/geo.js";
 
@@ -88,7 +89,8 @@ function TransferOwnership({ orgId, orgName }) {
 function TeamSettings({ userId, orgName, plan, org }) {
   const [members,  setMembers]  = useState([]);
   const [invites,  setInvites]  = useState([]);
-  const [joinCode, setJoinCode] = useState(null);
+  const [codeRow,  setCodeRow]  = useState(null); // newest join code for this program, live or expired
+  const [codeBusy, setCodeBusy] = useState(false);
   const [loading,  setLoading]  = useState(true);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole,  setInviteRole]  = useState("crew");
@@ -108,6 +110,9 @@ function TeamSettings({ userId, orgName, plan, org }) {
   const vLabel = (vid) => (org?.vertical_labels?.[vid]?.label) || (VERTICALS_LIST.find(x=>x.id===vid)||{}).label || vid;
   const vIcon  = (vid) => (org?.vertical_labels?.[vid]?.icon)  || (VERTICALS_LIST.find(x=>x.id===vid)||{}).icon  || "📁";
 
+  const codeState = codeRow ? joinCodeState(codeRow.expires_at) : null;
+  const codeEnds  = joinCodeDate(codeRow?.expires_at);
+  const joinCode  = codeRow && codeState !== "expired" ? codeRow.join_code : null; // only a code that still works
   const inviteUrl = joinCode ? `https://${APP_HOST}/invite.html?code=${joinCode}` : null;
 
   // Generate a QR image for the join link whenever the code is available.
@@ -135,7 +140,7 @@ function TeamSettings({ userId, orgName, plan, org }) {
     const qrBlock = qrUrl
       ? `<p style="font-size:15px;color:#555;margin:0 0 24px">Scan with your phone camera to sign up as crew.</p>
          <img src="${qrUrl}" width="300" height="300" style="display:block;margin:0 auto"/>`
-      : `<p style="font-size:15px;color:#555;margin:0 0 24px">Enter this code at ${APP_HOST} to sign up as crew.</p>`;
+      : `<p style="font-size:15px;color:#555;margin:0 0 24px">Open the web address below on your phone or computer to sign up as crew.</p>`;
     w.document.write(`<!DOCTYPE html><html><head><title>Join ${orgName} on ${APP_NAME}</title></head>
       <body style="font-family:Arial,sans-serif;text-align:center;padding:48px 24px;color:#1a1200">
         <div style="font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#d4a843">${APP_NAME}</div>
@@ -143,6 +148,7 @@ function TeamSettings({ userId, orgName, plan, org }) {
         ${qrBlock}
         <p style="font-size:22px;font-weight:800;letter-spacing:4px;margin:18px 0 2px">${joinCode}</p>
         <p style="font-size:13px;color:#888;margin:0">Or visit ${APP_HOST}/invite.html?code=${joinCode}</p>
+        ${codeEnds ? `<p style="font-size:13px;color:#555;margin:14px 0 0">This code works through ${codeEnds}. After that, ask your director for a new one.</p>` : ""}
       </body></html>`);
     w.document.close();
     setTimeout(() => w.print(), 300);
@@ -160,40 +166,39 @@ function TeamSettings({ userId, orgName, plan, org }) {
     setMembers(mData || []);
     // Find existing join code invite
     const code = (iData || []).find(i => i.invite_type === "code");
-    setJoinCode(code?.join_code || null);
+    setCodeRow(code || null);
     setInvites((iData || []).filter(i => i.invite_type === "email"));
     setLoading(false);
   }, [userId]);
 
   useEffect(() => { load(); }, [load]);
 
-  // Generate or show join code
-  const getJoinCode = async () => {
-    if (joinCode) { setShowCode(true); return; }
-    // Insert — DB trigger auto-generates join_code
-    const { error } = await SB.from("org_invites").insert({
+  // Create a join code. Any earlier code for this program stops working, so only
+  // one code is ever live. People who already joined are not affected.
+  const createJoinCode = async () => {
+    if (joinCode && !confirm("Create a new join code?\n\nThe current code, its link and any printed QR sheets will stop working right away. People already on your team stay on it.")) return;
+    setCodeBusy(true);
+    // DB trigger generates join_code and caps how long it can last
+    const { data, error } = await SB.from("org_invites").insert({
       org_id: userId,
       role: "crew",
       invite_type: "code",
-      is_permanent: true,
-      expires_at: new Date(Date.now() + 365*24*60*60*1000).toISOString(), // 1 year
-    });
-    if (error) { flash("❌ Could not generate join code. Try again."); return; }
-    // Re-fetch the newly created code invite (RLS: org_id = auth.uid())
-    const { data: fetched } = await SB.from("org_invites")
-      .select("join_code")
-      .eq("org_id", userId)
-      .eq("invite_type", "code")
-      .is("accepted_at", null)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .single();
-    if (fetched?.join_code) {
-      setJoinCode(fetched.join_code);
-      setShowCode(true);
-    } else {
-      flash("❌ Code generated but couldn't load — try refreshing.");
+      is_permanent: true, // reusable by many people until expires_at
+      expires_at: joinCodeExpiry().toISOString(),
+    }).select().single();
+    if (error || !data?.join_code) {
+      setCodeBusy(false);
+      flash("❌ Could not create a join code. Try again.");
+      return;
     }
+    const { error: retireErr } = await SB.from("org_invites")
+      .update({ expires_at: new Date().toISOString(), is_permanent: false })
+      .eq("org_id", userId).eq("invite_type", "code").neq("id", data.id)
+      .is("accepted_at", null);
+    setCodeRow(data);
+    setShowCode(true);
+    setCodeBusy(false);
+    flash(retireErr ? "❌ New code made, but the old one may still work. Try again." : "✓ New join code created");
   };
 
   // Send email invite
@@ -417,9 +422,32 @@ function TeamSettings({ userId, orgName, plan, org }) {
           <span style={{ fontSize:15, lineHeight:1 }}>💡</span>
           <span>By default, team members and students can add inventory and photos right away. If you'd rather review student photos before they appear, turn on approval under <strong>Settings → Student &amp; Team Uploads</strong>. You'll get an email and a badge when something is waiting.</span>
         </div>
-        {!showCode ? (
-          <button className="btn bs" onClick={getJoinCode}>
-            🔑 Generate Join Code
+        {!loading && !codeRow && (
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 10, lineHeight: 1.5 }}>
+            A join code lasts {JOIN_CODE_MONTHS} months. After that, you create a new one here.
+          </div>
+        )}
+        {codeState === "expired" && (
+          <div role="status" style={{ background: "rgba(194,24,91,.08)", border: "1px solid rgba(194,24,91,.35)", borderRadius: 8,
+            padding: "10px 12px", marginBottom: 12, fontSize: 13, color: "var(--text)", lineHeight: 1.5 }}>
+            <strong>Your join code stopped working on {codeEnds}.</strong> Create a new one to add more people, then
+            replace any printed QR sheets. Everyone already on your team stays on it.
+          </div>
+        )}
+        {codeState === "soon" && (
+          <div role="status" style={{ background: "rgba(212,168,67,.12)", border: "1px solid rgba(212,168,67,.5)", borderRadius: 8,
+            padding: "10px 12px", marginBottom: 12, fontSize: 13, color: "var(--text)", lineHeight: 1.5 }}>
+            <strong>Your join code stops working after {codeEnds}.</strong> If more people still need to join, create a new
+            code and replace any printed QR sheets.
+          </div>
+        )}
+        {!joinCode ? (
+          <button className="btn bs" onClick={createJoinCode} disabled={loading || codeBusy}>
+            🔑 {codeBusy ? "Creating…" : codeRow ? "Create New Join Code" : "Create Join Code"}
+          </button>
+        ) : !showCode ? (
+          <button className="btn bs" onClick={() => setShowCode(true)}>
+            🔑 Show Join Code
           </button>
         ) : (
           <div style={{ background: "var(--parch)", border: "1px solid var(--bd)", borderRadius: 12,
@@ -451,11 +479,13 @@ function TeamSettings({ userId, orgName, plan, org }) {
                   flash("✓ Link copied!");
                 }}>Copy Link</button>
                 <button className="btn bs bsm" onClick={printQR}>🖨 Print {qrUrl ? "QR" : "Code"}</button>
+                <button className="btn bs bsm" onClick={createJoinCode} disabled={codeBusy}>{codeBusy ? "Creating…" : "Create New Code"}</button>
               </div>
             </div>
             <div style={{ fontSize: 11, color: "var(--faint)", marginTop: 12, lineHeight: 1.5 }}>
               Anyone with this code joins as <strong>Crew</strong> — they can add items, but not edit or delete them. To give someone more access, change their role above.
-              Post it in your costume room or send it to your team. Expires in 30 days.
+              Post it in your costume room or send it to your team.
+              {codeEnds && <> <strong>This code works through {codeEnds}.</strong> Join codes last up to {JOIN_CODE_MONTHS} months; after that, create a new one here.</>}
             </div>
           </div>
         )}
